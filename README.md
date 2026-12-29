@@ -1,5 +1,7 @@
 # Tinker
 
+[![Android CI](https://github.com/MoonVibes0012/Tinker/actions/workflows/android.yml/badge.svg)](https://github.com/MoonVibes0012/Tinker/actions/workflows/android.yml)
+
 Personal productivity Android app — **offline-first**, tanpa backend, tanpa login, tanpa analytics.
 Dua fitur: **Rustify** (analisis APK → blueprint Rust) dan **FastLog** (logcat viewer Rust-accelerated).
 
@@ -45,8 +47,10 @@ Dua fitur: **Rustify** (analisis APK → blueprint Rust) dan **FastLog** (logcat
 │       │   ├── domain/model/            # ApkReport, HotPath, LogEntry (skeleton)
 │       │   └── data/prefs/              # PrefsStore (DataStore)
 │       └── res/                         # icon, splash, colors, themes, strings, font
+│       └── src/test/...                 # unit test skeleton (ApkReportTest)
 ├── native/rust/                         # crate Rust (cargo-ndk → libtinker_native.so)
-└── tools/                               # (kosong di rev A)
+├── tools/                               # (kosong di rev A)
+└── THIRD_PARTY_NOTICES.md               # lisensi font (SIL OFL 1.1)
 ```
 
 **Kenapa feature-based**: 4 fitur, 1 folder per fitur — gampang dicari/diubah.
@@ -84,7 +88,8 @@ cp target/aarch64-linux-android/release/libtinker_native.so ../../app/src/main/j
 ### CI (cara utama build APK)
 
 Push ke `main` → GitHub Actions menjalankan `unit-test`, `build-native`, `build-apk`.
-Artifact **`tinker-revA-debug-apk`** bisa di-download dari halaman run Actions.
+Artifact **`tinker-revA-debug-apk`** bisa di-download dari halaman run Actions
+(APK debug ±10 MB — Compose debug dex + 3 variable font; release/R8 belum diaktifkan di rev A).
 
 ### Install APK
 
