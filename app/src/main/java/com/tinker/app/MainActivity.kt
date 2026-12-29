@@ -1,0 +1,68 @@
+package com.tinker.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.tinker.app.core.ui.theme.Motion
+import com.tinker.app.core.ui.theme.TinkerTheme
+import com.tinker.app.feature.fastlog.FastLogScreen
+import com.tinker.app.feature.home.HomeScreen
+import com.tinker.app.feature.rustify.RustifyScreen
+import com.tinker.app.feature.settings.SettingsScreen
+
+/** 4 layar rev A — navigasi pakai `when(screen)`, tanpa Compose Navigation. */
+enum class TinkerScreen { Home, Rustify, FastLog, Settings }
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        super.onCreate(savedInstanceState)
+        setContent {
+            TinkerTheme {
+                TinkerNav()
+            }
+        }
+    }
+}
+
+@Composable
+fun TinkerNav() {
+    var screen by rememberSaveable { mutableStateOf(TinkerScreen.Home) }
+
+    BackHandler(enabled = screen != TinkerScreen.Home) {
+        screen = TinkerScreen.Home
+    }
+
+    AnimatedContent(
+        targetState = screen,
+        transitionSpec = {
+            fadeIn(tween(Motion.EnterMs, easing = Motion.EnterEasing)) togetherWith
+                fadeOut(tween(Motion.StandardMs, easing = Motion.StandardEasing))
+        },
+        label = "tinker-screen",
+    ) { target ->
+        when (target) {
+            TinkerScreen.Home -> HomeScreen(
+                onOpenRustify = { screen = TinkerScreen.Rustify },
+                onOpenFastLog = { screen = TinkerScreen.FastLog },
+                onOpenSettings = { screen = TinkerScreen.Settings },
+            )
+
+            TinkerScreen.Rustify -> RustifyScreen(onBack = { screen = TinkerScreen.Home })
+            TinkerScreen.FastLog -> FastLogScreen(onBack = { screen = TinkerScreen.Home })
+            TinkerScreen.Settings -> SettingsScreen(onBack = { screen = TinkerScreen.Home })
+        }
+    }
+}
