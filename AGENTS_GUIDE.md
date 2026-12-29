@@ -94,6 +94,64 @@ Setelah tiap push, lapor 1–2 kalimat: `Pushed [scope] message — CI: X`.
   dibatasi (`read_bounded`, 128 MiB), dan panic hook global menyimpan
   payload + lokasi untuk ditampilkan di kartu error (tanpa adb).
 
+
+## Catatan rev C (FastLog)
+
+- **CI fork hanya via `workflow_dispatch`**: push ke `main` fork tidak memicu
+  workflow (semua run rev B juga `event=workflow_dispatch`). Setelah push:
+  ```bash
+  curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+    -H "Accept: application/vnd.github+json" \
+    https://api.github.com/repos/prehutao1-wq/Tinker/actions/workflows/android.yml/dispatches \
+    -d '{"ref":"main"}'
+  ```
+  lalu pantau `actions/runs` sampai `unit-test`, `build-native`, `build-apk`
+  hijau. Jangan menunggu push memicu run — itu tidak akan terjadi di fork ini.
+- **Gate lokal di VM**: JDK 17 & Android SDK tidak preinstalled.
+  `sdkmanager` gagal karena env proxy kosong (`HTTP_PROXY=""`) — unduh zip
+  `platform-35_r02.zip`, `build-tools_r35_linux.zip` + `build-tools_r34_linux.zip`
+  langsung dari `dl.google.com/android/repository/…`, taruh di
+  `$ANDROID_HOME/{platforms,build-tools}`, dan tulis hash lisensi di
+  `$ANDROID_HOME/licenses/android-sdk-license`. Gradle butuh
+  `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts`
+  (PKIX) dan `local.properties` berisi `sdk.dir`.
+- **Kontrak JNI FastLog** (semua return String JSON, lihat `jni_bridge.rs`
+  `guarded`): `logStartOwn`, `logStartExternal(pid)`, `logStop`,
+  `logIngest(chunk)`, `logImport(path)`, `logPollBatch(sinceSeq, maxLines)`,
+  `logSetFilter(mask, pid, query)`, `logClear`, `logStats`,
+  `logBenchmarkImport(path, kotlinMs: Double)`.
+  - Dua tambahan dari daftar misi: `logIngest(chunk)` (jalur stream stdout →
+    parser Rust; proses `logcat` tetap dijalankan Kotlin `ProcessBuilder`) dan
+    argumen `kotlinMs` bertipe `jdouble` di `logBenchmarkImport` (presisi
+    sub-milidetik; `Long` memotong hasil baseline kecil jadi 0).
+- **Kontrak numerik**: `levels_mask = 0` berarti **semua** level (bukan
+  kosong). `pid <= 0` berarti tanpa filter pid. `seq` mulai dari 1 dan
+  monoton; `logPollBatch` mengembalikan `seq > sinceSeq` urut naik, `maxLines`
+  di-clamp 1..=5000.
+- **Ring buffer**: 100k baris **dan** budget 64 MiB (evict oldest) — tanpa
+  budget, 100k baris × 64 KiB bisa 6,4 GiB. Baris > 64 KiB dipotong + flag
+  `truncated`; pembaca impor streaming membatasi alokasi (`read_next_line`).
+- **Import**: `parse_dump_file` membaca streaming (BufReader 64 KiB), menolak
+  NUL di 8 KiB pertama (`not_text`), file 0 byte (`empty_file`), > 256 MiB
+  (`file_too_large`), path kosong (`empty_path`), dan tidak menyentuh buffer
+  lama kalau gagal. Buffer baru di-swap setelah parse sukses.
+- **UI window**: Rust 100k, state UI 5.000 baris terbaru (`FastLogWindow`),
+  "Muat lebih lama" menambah ≤5.000 per tap (maks 20k). `pollBatch` untuk
+  window memakai `sinceSeq = lastSeq - 5000`.
+- **Level toggle UI**: chip D/I/W/E mulai dari mask ALL; kalau semua chip
+  utama dicabut → kembali ALL (mask 0 akan berarti semua di Rust).
+- **Benchmark**: `rust_ms` diukur Rust (buka+baca+parse+ring), `kotlin_ms`
+  diukur Kotlin (`LogcatReader.measureNaiveKotlin`: readText + regex split +
+  bangun `LogEntry`). Hasil kecil jujur: Rust 2,32 ms vs Kotlin 2,88–3,72 ms
+  (409 baris); 100k baris: 80 ms vs 299–383 ms (VM 2 vCPU). Jangan membulatkan
+  "Rust selalu menang".
+- **READ_LOGS**: manifest memakai `tools:ignore="ProtectedPermissions"`;
+  deteksi = jalankan `logcat -d -v threadtime -t 1` (exit 0 + output non-kosong
+  + tanpa pesan penolakan). Gagal → banner + tombol Import Dump, tidak ada
+  proses logcat yang dijalankan.
+- **Warna level** adalah palet lokal `feature/fastlog/FastLogColors.kt`
+  (I = biru lembut `#4A7FB5`) — `core/ui/theme` tidak diubah.
+
 ## Dokumen pendamping
 
 - `KNOWLEDGE_GRAPH.md` — peta komponen, edge, ADR, dan batas (snapshot 29 Des 2026).

@@ -5,19 +5,19 @@
 Personal productivity Android app — **offline-first**, tanpa backend, tanpa login, tanpa analytics.
 Dua fitur: **Rustify** (analisis APK → blueprint Rust) dan **FastLog** (logcat viewer Rust-accelerated).
 
-> **Status: rev B.1 — Rustify T1 aktif (hotfix panic).** Analisis APK offline di Rust (statistik DEX/native/kelas + heuristik nama).
-> FastLog masih placeholder ("Coming in rev C").
+> **Status: rev C — FastLog aktif.** Viewer logcat Rust-accelerated: Own live + Import dump `.txt` + External PID (butuh grant `READ_LOGS` via adb).
+> Rustify T1 (rev B.1) tetap seperti semula. Uji di HP terbuka untuk user.
 
 ## What
 
 - **Design system** — token warna paper/ink/accent/mint, tipografi Fraunces + Inter + JetBrains Mono, radius & spacing 4dp
 - **Home** — wordmark "Tinker", subtitle "oprek app-mu", 2 kartu fitur, gear → Settings
 - **Rustify T1** — pilih APK via SAF (mime APK), analisis offline di Rust, laporan: stat 2×2, top-5 kandidat hot-path, top-5 skor portabilitas, Export JSON
-- **FastLog** — placeholder "Coming in rev C"
+- **FastLog** — 3 mode: Own live (pid sendiri, tanpa izin) · Import dump `.txt` via SAF (ring 100k, filter Rust); External PID app lain (butuh grant `READ_LOGS` via adb — jujur lewat banner); filter level/pid/search, footer statistik, benchmark Rust vs Kotlin naive, kartu error dengan detail JSON
 - **Settings** — 4 grup: Appearance, FastLog, Rustify, About (nilai dari DataStore)
 - **Icons** — Sparkle adaptive icon + monochrome layer (themed icon Android 13+)
 - **Splash** — Sparkle di atas `paper` (core-splashscreen, fallback API 26–30)
-- **Native** — crate Rust `tinker_native` (cdylib): `jniHello()` smoke + `analyzeApk(path) -> JSON`
+- **Native** — crate Rust `tinker_native` (cdylib): `jniHello()` smoke + `analyzeApk(path) -> JSON` + `log*` FastLog (parser threadtime, ring 100k, filter, poll batch, import, benchmark)
 - **CI** — 3 job: `unit-test`, `build-native`, `build-apk` (artifact APK debug)
 
 ## Structure
@@ -41,12 +41,13 @@ Dua fitur: **Rustify** (analisis APK → blueprint Rust) dan **FastLog** (logcat
 │       │   ├── core/util/               # Result, DispatcherProvider
 │       │   ├── core/di/                 # AppModule (manual constructor DI)
 │       │   ├── data/apk/                # ApkAnalyzerBridge (JSON), ApkPicker (SAF)
+│       │   ├── data/logcat/             # LogcatBridge (JSON batch), LogcatReader (ProcessBuilder own/external, SAF import, probe READ_LOGS)
 │       │   ├── data/prefs/               # PrefsStore (DataStore)
 │       │   ├── feature/home/            # HomeScreen, HomeViewModel, HomeUiState
 │       │   ├── feature/rustify/         # RustifyScreen, ViewModel, UiState (T1)
-│       │   ├── feature/fastlog/         # placeholder
+│       │   ├── feature/fastlog/         # FastLogScreen, ViewModel, UiState, LogEntry/LogStats
 │       │   ├── feature/settings/        # SettingsScreen, SettingsViewModel
-│       │   └── domain/model/            # ApkReport, DexInfo, HotCandidate, PortabilityEntry
+│       │   └── domain/model/            # ApkReport, DexInfo, HotCandidate, PortabilityEntry, LogEntry, LogStats
 │       └── res/                         # icon, splash, colors, themes, strings, font
 │       └── src/test/...                 # unit test skeleton (ApkReportTest)
 ├── native/rust/                         # crate Rust (cargo-ndk → libtinker_native.so)
@@ -89,7 +90,7 @@ cp target/aarch64-linux-android/release/libtinker_native.so ../../app/src/main/j
 ### CI (cara utama build APK)
 
 Push ke `main` → GitHub Actions menjalankan `unit-test`, `build-native`, `build-apk`.
-Artifact **`tinker-revB-debug-apk`** bisa di-download dari halaman run Actions
+Artifact **`tinker-revC-debug-apk`** bisa di-download dari halaman run Actions
 (APK debug ±10 MB — Compose debug dex + 3 variable font; release/R8 belum diaktifkan).
 
 ### Install APK
@@ -199,6 +200,111 @@ path cache, tahap) — cukup screenshot/clipboard dari HP, tanpa `adb logcat`.
   (validasi > 0 byte, batas 512 MiB), cache lama dibersihkan, file cache
   dihapus di `finally` setelah analisis.
 
+## FastLog (rev C)
+
+Viewer logcat **Rust-accelerated**, 100% offline. Tiga mode dengan batasan
+permission yang jujur:
+
+| Mode | Sumber | Izin | Selalu jalan? |
+|------|--------|------|----------------|
+| **Own** (default) | `logcat -v threadtime --pid=<pid sendiri>` | — | ✅ |
+| **Import** | dump `.txt` via SAF (≤256 MiB) | — (SAF per-berkas) | ✅ |
+| **External** | `logcat -v threadtime --pid=<pid app lain>` | `READ_LOGS` (grant adb) | ⚠️ hanya setelah grant |
+
+`READ_LOGS` berlevel `signature|privileged|development`: app third-party
+**tidak bisa** membacanya lewat dialog izin biasa. Tanpa grant, mode External
+hanya menampilkan banner (bukan data palsu, bukan crash):
+
+```
+Live log app lain butuh READ_LOGS. Grant via adb:
+adb shell pm grant com.tinker.app android.permission.READ_LOGS
+(debug build) — atau gunakan Import Dump.
+```
+
+Grant hanya untuk build debug/development dan hilang saat uninstall. Tombol
+**Cek ulang izin** menjalankan ulang deteksi (`logcat -d -v threadtime -t 1`);
+deteksi ini heuristik (exit 0 + output non-kosong + tanpa pesan penolakan).
+
+### Ambil dump untuk mode Import
+
+```bash
+adb logcat -v threadtime > dump.txt
+```
+
+Di app: mode **Import** → **Pilih dump .txt** → pilih `dump.txt` (SAF
+`ACTION_OPEN_DOCUMENT`, `text/plain`). Berkas disalin ke
+`cacheDir/fastlog/import-<ts>.txt` (validasi > 0 byte, batas 256 MiB, salinan
+lama dihapus, berkas cache dihapus di `finally`), lalu di-parse Rust.
+
+### Arsitektur: parser + ring buffer + paging
+
+- **Parser** `native/rust/src/log_parser.rs`: byte-level manual (tanpa regex)
+  untuk `MM-DD HH:MM:SS.mmm  PID  TID L TAG : message`; level V/D/I/W/E/F/A.
+  Baris malformed tidak dibuang → disimpan `raw` (level `?`/Unknown). Baris
+  > 64 KiB dipotong dan ditandai `truncated`. Semua akses checked, tanpa
+  `unwrap` di jalur data.
+- **Ring buffer** kapasitas **100.000 baris** (evict oldest →
+  `dropped_evicted`) + budget byte 64 MiB supaya 100k baris raksasa tidak OOM.
+  Thread-safe (`Mutex`). Stats: `total_seen`, `dropped_evicted`, `buffer_len`,
+  `last_seq`, `malformed`, `truncated`, `source`.
+- **Filter** di Rust: bitmask level (0xFF = semua; 0 juga berarti semua), pid
+  opsional, query substring case-insensitive (ASCII) pada tag + message + raw.
+- **Paging**: `logPollBatch(sinceSeq, maxLines)` → entry `seq > sinceSeq` urut
+  naik, maks 5.000 per panggilan (`has_more` untuk drain). Live: poll tiap
+  **150 ms**. Ring Rust menyimpan 100k, tetapi state UI hanya memuat window
+  **5.000 baris terbaru** (tombol "Muat lebih lama" menambah ≤5.000 baris per
+  tap, batas keras 20.000) — footer tetap menampilkan `total_seen`/`buffer_len`
+  dari Rust.
+- **Own live**: `ProcessBuilder("logcat", "-v", "threadtime", "--pid=<pid>")`
+  di coroutine IO → batch baris (≤32 baris / 50 ms / saat buffer kosong) →
+  `logIngest(chunk)` (JNI) → `logPollBatch` → UI. Start/Stop menghentikan
+  proses; buffer tetap sampai Clear.
+- **External**: alur sama dengan Own untuk PID app lain. Sebelum start,
+  Kotlin mengulang `probeReadLogs()`; gagal → banner, proses tidak dijalankan.
+  Daftar proses (opsional) dibaca dari `ps -A`; PID juga bisa diketik manual.
+- **Footer**: `<buffer_len> lines · <X> ms <parse|poll> · Rust`. `parse` =
+  `parse_ms` dari Rust saat import; `poll` = waktu panggilan `logPollBatch` +
+  decode JSON, diukur Kotlin (`System.nanoTime`) untuk batch terakhir.
+- **Error**: semua entry JNI dibungkus `catch_unwind` + panic hook rev B.1 →
+  JSON `{"ok":false,"error":{code,message,detail,location,context}}`. Kode:
+  `empty_path`, `empty_file`, `file_too_large`, `not_text`, `unreadable`,
+  `invalid_pid`, `panic` (Rust) + `copy_failed`, `native_unavailable`,
+  `bad_json`, `spawn_failed` (Kotlin). Kartu error punya **Lihat detail** /
+  **Salin detail** (JSON lengkap) — bisa di-screenshot tanpa adb.
+
+### Benchmark (jujur, angka nyata)
+
+Diukur di **VM Linux pengembangan** (bukan HP; 2 vCPU) memakai
+`cargo run --release --example bench_dump` vs baseline **naive Kotlin**
+(`readText()` + `Regex("\\s+")` split + bangun `LogEntry`, tanpa optimasi) di
+JVM 17:
+
+| Berkas | Baris | Ukuran | Rust (`rust_ms`) | Kotlin naive (`kotlin_ms`) |
+|--------|------:|-------:|-----------------:|---------------------------:|
+| `native/rust/tests/fixtures/sample_logcat.txt` | 409 | 37.742 B | 2,32 ms (1 run, cold) | 2,88–3,72 ms (JVM hangat; run pertama 98 ms) |
+| dump sintetis 100k baris | 100.000 | 9.690.778 B | 80,1 ms (1 run, cold) | 299–383 ms (JVM hangat; run pertama 881 ms) |
+
+- Untuk berkas kecil hasilnya **dekat** — kalau JVM sudah hangat, Kotlin bisa
+  sama cepat atau lebih cepat; itu dilaporkan apa adanya (field `winner`).
+- Keunggulan Rust membesar di 100k baris (≈80 ms vs ≈300 ms di VM ini).
+- `rust_ms` = buka + baca + parse byte-level + isi ring (Rust `Instant`);
+  `kotlin_ms` = baseline naive Kotlin diukur `System.nanoTime()` di JVM. Satu
+  run, tanpa pemanasan.
+- Di HP, **benchmark strip** setelah Import menampilkan `rust_ms` vs
+  `kotlin_ms` hasil ukur perangkat itu sendiri (angkanya wajar berbeda).
+
+### Limitasi rev C
+
+- **Format `threadtime` saja**; format lain (`brief`, `long`, `time`, `thread`,
+  `-v json`) disimpan sebagai raw.
+- **External butuh grant** `READ_LOGS` (debug build); tanpa root/Shizuku.
+- **Buffer UI di-window** (5.000 terbaru; maks 20.000 setelah "Muat lebih
+  lama"); baris lebih lama bisa dimuat ulang selama belum ter-evict dari ring
+  Rust (100k).
+- `logcat` dijalankan sebagai proses terpisah; batas kernel logcat tetap
+  berlaku dan baris yang sangat panjang bisa terpotong di sumber.
+- Benchmark mengukur parse + ring, bukan render Compose di layar.
+
 ## Roadmap
 
 | Rev | Isi |
@@ -206,8 +312,10 @@ path cache, tahap) — cukup screenshot/clipboard dari HP, tanpa `adb logcat`.
 | **A** | Walking skeleton: design system, icon, splash, Home, Settings, 2 placeholder, Rust `jniHello`, CI 3 job |
 | **B** ✅ | Rustify T1 — analisis APK offline: statistik dex/native/kelas, kandidat hot-path, skor portabilitas, export JSON |
 | **B.1** ✅ | Hotfix — parser id-table checked bounds, error `dex_parse_error`/`invalid_archive`/`dex_too_large`, panic hook + detail error di layar |
-| **C** | FastLog — parsing + filter + render logcat di Rust, buffer 100k+ baris, benchmark; Rustify T2 scaffold |
-| **D** | Rustify T3 — partial transpile; polish |
+| **C** ✅ | FastLog — parser threadtime + ring 100k + filter di Rust, 3 mode (Own/Import/External), paging, benchmark Rust vs Kotlin naive, error card |
+| **D** | Rustify T2 scaffold + T3 partial transpile; polish |
+
+> Catatan: rev C **hanya** FastLog. Scaffold T2 / transpile T3 belum dikerjakan.
 
 ## License
 
