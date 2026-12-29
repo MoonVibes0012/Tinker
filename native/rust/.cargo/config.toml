@@ -1,0 +1,7 @@
+[build]
+# Build tanpa incremental — hemat disk sandbox/CI.
+incremental = false
+
+[target.aarch64-linux-android]
+# Linker di-set oleh cargo-ndk (NDK toolchain) saat build Android.
+# File ini memastikan cargo tidak memakai linker host untuk target Android.

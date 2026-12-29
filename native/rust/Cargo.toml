@@ -1,0 +1,19 @@
+[package]
+name = "tinker_native"
+version = "0.1.0"
+edition = "2021"
+description = "Tinker native core (Rust): jniHello skeleton for rev A"
+license = "MIT"
+
+[lib]
+name = "tinker_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"
+codegen-units = 1
