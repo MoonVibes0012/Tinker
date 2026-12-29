@@ -1,6 +1,7 @@
 package com.tinker.app.core.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -14,6 +15,7 @@ import com.tinker.app.R
  * Variable fonts di-bundle di `res/font` (offline-first — tanpa Google Fonts provider).
  * Tiap weight dipetakan ke instance variabel yang sesuai lewat [FontVariation.Settings].
  */
+@OptIn(ExperimentalTextApi::class)
 private fun tinkerFont(resId: Int, weight: FontWeight): Font = Font(
     resId = resId,
     weight = weight,
