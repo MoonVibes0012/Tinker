@@ -17,7 +17,7 @@
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Read as _;
+use std::io::Read;
 use std::path::Path;
 use zip::ZipArchive;
 
@@ -75,6 +75,15 @@ pub struct ReportJson {
 pub struct ErrorPayload {
     pub code: String,
     pub message: String,
+    /// Detail teknis (penyebab I/O, nama tabel DEX, panic payload).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Lokasi panic `file:line` (hanya untuk `panic`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    /// Konteks panggilan (mis. `analyze_apk: /cache/.../picked.apk`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -85,6 +94,16 @@ pub struct ErrorEnvelope {
 
 // ── Error terstruktur (tidak pernah panic ke JVM) ──────────────────────────
 
+/// Batas ukuran satu entry DEX setelah dekompresi (anti decompression bomb).
+pub const MAX_DEX_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Panjang maksimum string yang dibaca dari string_data (cukup untuk nama
+/// class/method; bukan untuk menyalin seluruh isi string).
+const MAX_STRING_BYTES: usize = 1024;
+
+/// Batas jumlah entri per id-table yang benar-benar diproses.
+const MAX_TABLE_ENTRIES: usize = 65_536;
+
 #[derive(Debug)]
 pub enum AnalyzeError {
     /// Path kosong/whitespace.
@@ -93,7 +112,13 @@ pub enum AnalyzeError {
     NotApk,
     /// Arsip valid tapi tidak ada `classes*.dex`.
     NoDex,
-    /// I/O / pembacaan entry gagal.
+    /// ZIP rusak / entry gagal dibaca / kompresi tak didukung.
+    InvalidArchive(String),
+    /// Header atau id-table DEX tidak valid / terpotong / di luar batas.
+    DexParseError(String),
+    /// Entry DEX melebihi batas dekompresi yang diizinkan.
+    DexTooLarge(String),
+    /// I/O / pembacaan berkas gagal.
     Unreadable(String),
     /// Dipakai oleh `catch_unwind` JNI saat panic tak terduga.
     Panic,
@@ -105,6 +130,9 @@ impl AnalyzeError {
             AnalyzeError::EmptyPath => "empty_path",
             AnalyzeError::NotApk => "not_apk",
             AnalyzeError::NoDex => "no_dex",
+            AnalyzeError::InvalidArchive(_) => "invalid_archive",
+            AnalyzeError::DexParseError(_) => "dex_parse_error",
+            AnalyzeError::DexTooLarge(_) => "dex_too_large",
             AnalyzeError::Unreadable(_) => "unreadable",
             AnalyzeError::Panic => "panic",
         }
@@ -115,8 +143,26 @@ impl AnalyzeError {
             AnalyzeError::EmptyPath => "Path APK kosong.".to_string(),
             AnalyzeError::NotApk => "Bukan APK valid: berkas bukan arsip ZIP.".to_string(),
             AnalyzeError::NoDex => "Tidak ada DEX (classes*.dex) di dalam berkas.".to_string(),
+            AnalyzeError::InvalidArchive(detail) => {
+                format!("Arsip APK rusak atau tidak didukung: {detail}")
+            }
+            AnalyzeError::DexParseError(detail) => {
+                format!("DEX tidak bisa dibaca (header/id-table tidak valid): {detail}")
+            }
+            AnalyzeError::DexTooLarge(detail) => {
+                format!("Entry DEX melebihi batas {MAX_DEX_BYTES} byte: {detail}")
+            }
             AnalyzeError::Unreadable(detail) => format!("Tidak bisa baca file: {detail}"),
-            AnalyzeError::Panic => "Analisis gagal di native (panic) — periksa log.".to_string(),
+            AnalyzeError::Panic => "Analisis gagal di native (panic).".to_string(),
+        }
+    }
+
+    /// Detail teknis tambahan (untuk ditampilkan/disalin user dari HP).
+    pub fn detail(&self) -> Option<String> {
+        match self {
+            AnalyzeError::InvalidArchive(d) | AnalyzeError::DexParseError(d)
+            | AnalyzeError::DexTooLarge(d) | AnalyzeError::Unreadable(d) => Some(d.clone()),
+            _ => None,
         }
     }
 }
@@ -127,6 +173,9 @@ pub fn error_json(err: &AnalyzeError) -> String {
         error: ErrorPayload {
             code: err.code().to_string(),
             message: err.message(),
+            detail: err.detail(),
+            location: None,
+            context: None,
         },
     };
     serde_json::to_string(&envelope).unwrap_or_else(|_| {
@@ -139,10 +188,12 @@ pub fn panic_error_json() -> String {
 }
 
 /// Entry point JNI: selalu mengembalikan String JSON; kegagalan jadi
-/// `{ok:false,error:{code,message}}`, bukan panic yang menyeberang ke JVM.
+/// `{ok:false,error:{code,message,...}}`, bukan panic yang menyeberang ke JVM.
 pub fn analyze_apk(path: &str) -> String {
     match analyze_apk_impl(path) {
-        Ok(report) => serde_json::to_string(&report).unwrap_or_else(|_| panic_error_json()),
+        Ok(report) => serde_json::to_string(&report).unwrap_or_else(|e| {
+            error_json(&AnalyzeError::Unreadable(format!("serializer: {e}")))
+        }),
         Err(err) => error_json(&err),
     }
 }
@@ -164,14 +215,19 @@ fn is_dex_entry(name: &str) -> bool {
     }
 }
 
-/// Native library: `lib/<abi>/lib*.so`.
+/// Native library: tepat `lib/<abi>/<nama>.so` (bukan subfolder lebih dalam).
 fn is_native_lib(name: &str) -> bool {
-    name.strip_prefix("lib/")
-        .is_some_and(|rest| rest.ends_with(".so") && !rest.ends_with('/'))
+    let mut parts = name.split('/');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some("lib"), Some(abi), Some(file), None) => {
+            !abi.is_empty() && file.len() > 3 && file.ends_with(".so")
+        }
+        _ => false,
+    }
 }
 
 // ── Parser ringan id-table (string/type/method/class_def) — TIDAK ada
-// ── pembacaan code item/bytecode. Semua best-effort: rusak → kosong.
+// ── pembacaan code item/bytecode. Semua akses byte lewat batas terperiksa.
 
 /// class_def: (class_type_idx, super_type_idx, source_string_idx, interface_type_idx).
 type ClassDefRow = (u32, u32, Option<u32>, Vec<u16>);
@@ -185,20 +241,22 @@ struct DexData {
     classes: Vec<ClassDefRow>,
 }
 
-fn u32_at(b: &[u8], off: u32) -> Option<u32> {
-    let o = off as usize;
-    if off == 0 || o + 4 > b.len() {
+/// Baca u32 little-endian di `off`; `None` kalau di luar batas buffer.
+fn u32_at(b: &[u8], off: usize) -> Option<u32> {
+    let end = off.checked_add(4)?;
+    if end > b.len() {
         return None;
     }
-    Some(u32::from_le_bytes(b[o..o + 4].try_into().ok()?))
+    Some(u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]]))
 }
 
-fn u16_at(b: &[u8], off: u32) -> Option<u16> {
-    let o = off as usize;
-    if off == 0 || o + 2 > b.len() {
+/// Baca u16 little-endian di `off`; `None` kalau di luar batas buffer.
+fn u16_at(b: &[u8], off: usize) -> Option<u16> {
+    let end = off.checked_add(2)?;
+    if end > b.len() {
         return None;
     }
-    Some(u16::from_le_bytes([b[o], b[o + 1]]))
+    Some(u16::from_le_bytes([b[off], b[off + 1]]))
 }
 
 fn uleb128(b: &[u8], pos: &mut usize) -> Option<u32> {
@@ -217,82 +275,152 @@ fn uleb128(b: &[u8], pos: &mut usize) -> Option<u32> {
     None
 }
 
-fn parse_strings(b: &[u8], off: u32, count: u32) -> Vec<String> {
-    let mut out = Vec::new();
-    let Some(list_base) = u32_at(b, off) else {
-        return out;
+/// Jumlah entri tabel yang benar-benar muat di buffer: `(base, n)`.
+/// `base` adalah offset tabel itu sendiri (bukan nilai elemen pertama).
+fn table_span(b: &[u8], off: u32, count: u32, entry_size: usize) -> (usize, usize) {
+    if off == 0 || count == 0 || entry_size == 0 {
+        return (0, 0);
+    }
+    let base = off as usize;
+    let Some(avail) = b.len().checked_sub(base) else {
+        return (base, 0);
     };
-    for i in 0..count as usize {
-        let Some(abs) = list_base.checked_add(4 * i as u32) else {
-            break;
-        };
-        let Some(str_off) = u32_at(b, abs) else {
-            break;
-        };
-        let mut pos = str_off as usize;
-        let _len = uleb128(b, &mut pos);
-        let start = pos;
-        let mut end = start;
-        while end < b.len() && b[end] != 0 {
-            end += 1;
-        }
-        out.push(String::from_utf8_lossy(&b[start..end]).into_owned());
+    let fit = avail / entry_size;
+    let n = (count as usize).min(fit).min(MAX_TABLE_ENTRIES);
+    (base, n)
+}
+
+/// Isi `string_data_item` di `start`: uleb128 panjang + byte MUTF-8 + NUL.
+/// `None` kalau offset di luar buffer; string selalu dibatasi [MAX_STRING_BYTES].
+fn read_string_data(b: &[u8], start: usize) -> Option<String> {
+    if start >= b.len() {
+        return None;
+    }
+    let mut pos = start;
+    let _utf16_len = uleb128(b, &mut pos)?;
+    let from = pos.min(b.len());
+    let limit = from.saturating_add(MAX_STRING_BYTES).min(b.len());
+    let mut to = from;
+    while to < limit && b[to] != 0 {
+        to += 1;
+    }
+    Some(String::from_utf8_lossy(&b[from..to]).into_owned())
+}
+
+/// `string_ids` = array u32 offset `string_data_item`, mulai di `off`.
+/// Indeks yang tidak valid diisi string kosong supaya posisi tetap sejajar
+/// dengan `type_ids`/`method_ids` yang merujuk indeks string.
+fn parse_strings(b: &[u8], off: u32, count: u32) -> Vec<String> {
+    let (base, n) = table_span(b, off, count, 4);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let value = u32_at(b, base + 4 * i)
+            .and_then(|str_off| read_string_data(b, str_off as usize))
+            .unwrap_or_default();
+        out.push(value);
     }
     out
 }
 
+/// `type_ids` = array u32 indeks string (descriptor `Lcom/foo/Bar;`).
 fn parse_types(b: &[u8], off: u32, count: u32) -> Vec<u32> {
-    let mut out = Vec::new();
-    for i in 0..count as usize {
-        let base = u32_at(b, off)
-            .and_then(|v| u32_at(b, v.checked_add(4 * i as u32)?))
-            .unwrap_or(0);
-        out.push(base);
-    }
-    out
+    let (base, n) = table_span(b, off, count, 4);
+    (0..n)
+        .map(|i| u32_at(b, base + 4 * i).unwrap_or(0))
+        .collect()
 }
 
-fn parse_methods(b: &[u8], off: u32, count: u32) -> Option<Vec<(u16, u32)>> {
-    let mut out = Vec::new();
-    for i in 0..count as usize {
-        let base = off.checked_add(8 * i as u32)?;
-        let class_idx = u16_at(b, base)?;
-        let name_idx = u32_at(b, base.checked_add(4)?)?;
+/// `method_ids` = array 8 byte: class_idx u16, proto_idx u16, name_idx u32.
+fn parse_methods(b: &[u8], off: u32, count: u32) -> Vec<(u16, u32)> {
+    let (base, n) = table_span(b, off, count, 8);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let entry = base + 8 * i;
+        let class_idx = u16_at(b, entry).unwrap_or(0);
+        let name_idx = u32_at(b, entry + 4).unwrap_or(0);
         out.push((class_idx, name_idx));
     }
-    Some(out)
+    out
 }
 
-fn parse_classes(b: &[u8], off: u32, count: u32) -> Option<Vec<ClassDefRow>> {
-    let mut out = Vec::new();
-    for i in 0..count as usize {
-        let base = off.checked_add(32 * i as u32)?;
-        let class_idx = u32_at(b, base)?;
-        let super_idx = u32_at(b, base.checked_add(8)?)?;
-        let ifaces_off = u32_at(b, base.checked_add(12)?)?;
-        let source_raw = u32_at(b, base.checked_add(16)?)?;
+/// `class_defs` = array 32 byte; T1 hanya membaca class_idx, superclass_idx,
+/// interfaces_off, source_file_idx.
+fn parse_classes(b: &[u8], off: u32, count: u32) -> Vec<ClassDefRow> {
+    let (base, n) = table_span(b, off, count, 32);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let entry = base + 32 * i;
+        let Some(class_idx) = u32_at(b, entry) else {
+            continue;
+        };
+        let super_idx = u32_at(b, entry + 8).unwrap_or(0xffff_ffff);
+        let ifaces_off = u32_at(b, entry + 12).unwrap_or(0);
+        let source_raw = u32_at(b, entry + 16).unwrap_or(0xffff_ffff);
         let source = (source_raw != 0xffff_ffff).then_some(source_raw);
         let mut interfaces = Vec::new();
         if ifaces_off != 0 {
-            let count_if = u32_at(b, ifaces_off).unwrap_or(0);
-            for j in 0..count_if as usize {
-                let entry = u16_at(b, ifaces_off.checked_add(4 + 2 * j as u32)?)?;
-                interfaces.push(entry);
+            let if_base = ifaces_off as usize;
+            if let Some(if_count) = u32_at(b, if_base) {
+                let Some(avail) = b.len().checked_sub(if_base.saturating_add(4)) else {
+                    out.push((class_idx, super_idx, source, interfaces));
+                    continue;
+                };
+                let n_if = (if_count as usize).min(avail / 2).min(MAX_TABLE_ENTRIES);
+                for j in 0..n_if {
+                    if let Some(t) = u16_at(b, if_base + 4 + 2 * j) {
+                        interfaces.push(t);
+                    }
+                }
             }
         }
         out.push((class_idx, super_idx, source, interfaces));
     }
-    Some(out)
+    out
+}
+
+/// Validasi header: ukuran header, `file_size`, dan tabel yang akan dibaca
+/// harus muat di dalam buffer. Gagal → `DexParseError` (bukan panic).
+fn validate_dex_layout(header: &DexHeader, len: usize) -> Result<(), String> {
+    if header.header_size < 0x70 {
+        return Err(format!("header_size {} < 0x70", header.header_size));
+    }
+    if header.file_size as usize > len {
+        return Err(format!(
+            "file_size {} melebihi isi entry {len} byte",
+            header.file_size
+        ));
+    }
+    let tables: [(&str, u32, u32, usize); 4] = [
+        ("string_ids", header.string_ids_off, header.string_ids_size, 4),
+        ("type_ids", header.type_ids_off, header.type_ids_size, 4),
+        ("method_ids", header.method_ids_off, header.method_ids_size, 8),
+        ("class_defs", header.class_defs_off, header.class_defs_size, 32),
+    ];
+    for (name, off, count, entry_size) in tables {
+        if count == 0 {
+            continue;
+        }
+        let Some(need) = (count as usize).checked_mul(entry_size) else {
+            return Err(format!("{name}: ukuran tabel overflow"));
+        };
+        let Some(end) = (off as usize).checked_add(need) else {
+            return Err(format!("{name}: offset overflow"));
+        };
+        if off == 0 || end > len {
+            return Err(format!(
+                "{name}: tabel di luar batas berkas (off={off}, count={count}, len={len})"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn dex_data(bytes: &[u8], header: &DexHeader) -> DexData {
     DexData {
         strings: parse_strings(bytes, header.string_ids_off, header.string_ids_size),
         types: parse_types(bytes, header.type_ids_off, header.type_ids_size),
-        methods: parse_methods(bytes, header.method_ids_off, header.method_ids_size)
-            .unwrap_or_default(),
-        classes: parse_classes(bytes, header.class_defs_off, header.class_defs_size)
-            .unwrap_or_default(),
+        methods: parse_methods(bytes, header.method_ids_off, header.method_ids_size),
+        classes: parse_classes(bytes, header.class_defs_off, header.class_defs_size),
     }
 }
 
@@ -451,6 +579,49 @@ fn build_portability(dexes: &[DexData]) -> Vec<PortabilityJson> {
 
 // ── Implementasi ────────────────────────────────────────────────────────────
 
+/// Cek 4 byte awal: tanda tangan lokal ZIP (`PK\x03\x04`), EOCD kosong
+/// (`PK\x05\x06`), atau spanned (`PK\x07\x08`). Bukan ZIP → `not_apk`,
+/// bukan `invalid_archive`.
+fn has_zip_magic(path: &str) -> bool {
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    let mut read = 0;
+    while read < magic.len() {
+        match file.read(&mut magic[read..]) {
+            Ok(0) | Err(_) => return false,
+            Ok(n) => read += n,
+        }
+    }
+    &magic[0..2] == b"PK" && matches!(magic[2..4], [3, 4] | [5, 6] | [7, 8])
+}
+
+/// Gagal membaca entry dex dengan batas ukuran.
+enum BoundedReadError {
+    Io(std::io::Error),
+    TooLarge(u64),
+}
+
+/// Baca seluruh isi entry tapi berhenti di `max + 1` byte: ukuran deklarasi
+/// header ZIP bisa berbohong, jadi batas dicek pada ukuran deklarasi **dan**
+/// pada byte yang benar-benar terbaca.
+fn read_bounded<R: Read>(mut reader: R, declared_size: u64, max: u64) -> Result<Vec<u8>, BoundedReadError> {
+    if declared_size > max {
+        return Err(BoundedReadError::TooLarge(declared_size));
+    }
+    let mut buf = Vec::new();
+    reader
+        .by_ref()
+        .take(max.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(BoundedReadError::Io)?;
+    if buf.len() as u64 > max {
+        return Err(BoundedReadError::TooLarge(buf.len() as u64));
+    }
+    Ok(buf)
+}
+
 fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -463,11 +634,15 @@ fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
         return Err(AnalyzeError::Unreadable("path bukan berkas".to_string()));
     }
 
+    if !has_zip_magic(trimmed) {
+        return Err(AnalyzeError::NotApk);
+    }
+
     let file = fs::File::open(trimmed)
         .map_err(|e| AnalyzeError::Unreadable(format!("buka berkas gagal: {e}")))?;
     let mut archive = ZipArchive::new(file).map_err(|err| match err {
         zip::result::ZipError::Io(io_err) => AnalyzeError::Unreadable(format!("I/O ZIP: {io_err}")),
-        _ => AnalyzeError::NotApk,
+        other => AnalyzeError::InvalidArchive(other.to_string()),
     })?;
 
     let file_name = Path::new(trimmed)
@@ -475,7 +650,8 @@ fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| trimmed.to_string());
 
-    let mut dex_names: Vec<(String, u64)> = Vec::new();
+    // (index entry, nama, ukuran deklarasi)
+    let mut dex_entries: Vec<(usize, String, u64)> = Vec::new();
     let mut native_libs: Vec<String> = Vec::new();
     let mut native_total: u64 = 0;
     let mut dex_total: u64 = 0;
@@ -483,19 +659,19 @@ fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
     for index in 0..archive.len() {
         let entry = archive
             .by_index(index)
-            .map_err(|e| AnalyzeError::Unreadable(format!("entry #{index}: {e}")))?;
+            .map_err(|e| AnalyzeError::InvalidArchive(format!("entry #{index}: {e}")))?;
         let name = entry.name().to_string();
         let size = entry.size();
         if is_dex_entry(&name) {
-            dex_total += size;
-            dex_names.push((name, size));
+            dex_total = dex_total.saturating_add(size);
+            dex_entries.push((index, name, size));
         } else if is_native_lib(&name) {
-            native_total += size;
+            native_total = native_total.saturating_add(size);
             native_libs.push(name);
         }
     }
 
-    if dex_names.is_empty() {
+    if dex_entries.is_empty() {
         return Err(AnalyzeError::NoDex);
     }
 
@@ -503,17 +679,23 @@ fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
     let mut dex_tables: Vec<DexData> = Vec::new();
     let mut class_count: u32 = 0;
 
-    for (name, _size) in &dex_names {
-        let mut entry = archive
-            .by_name(name)
-            .map_err(|e| AnalyzeError::Unreadable(format!("buka {name}: {e}")))?;
-        let mut buf = Vec::new();
-        entry
-            .read_to_end(&mut buf)
-            .map_err(|e| AnalyzeError::Unreadable(format!("baca {name}: {e}")))?;
+    for (index, name, declared_size) in &dex_entries {
+        let entry = archive
+            .by_index(*index)
+            .map_err(|e| AnalyzeError::InvalidArchive(format!("buka {name}: {e}")))?;
+        let buf = read_bounded(entry, *declared_size, MAX_DEX_BYTES).map_err(|e| match e {
+            BoundedReadError::Io(io_err) => {
+                AnalyzeError::InvalidArchive(format!("baca {name}: {io_err}"))
+            }
+            BoundedReadError::TooLarge(size) => {
+                AnalyzeError::DexTooLarge(format!("{name}: {size} byte"))
+            }
+        })?;
         let header: DexHeader = parse_dex_header(&buf)
-            .map_err(|e| AnalyzeError::Unreadable(format!("header {name}: {e}")))?;
-        class_count += header.class_defs_size;
+            .map_err(|e| AnalyzeError::DexParseError(format!("{name}: {e}")))?;
+        validate_dex_layout(&header, buf.len())
+            .map_err(|e| AnalyzeError::DexParseError(format!("{name}: {e}")))?;
+        class_count = class_count.saturating_add(header.class_defs_size);
         dex_tables.push(dex_data(&buf, &header));
         dexes.push(DexInfoJson {
             name: name.clone(),
@@ -562,17 +744,23 @@ mod tests {
         buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
 
-    /// Header DEX 0x70 byte valid secukupnya untuk parser T1 (bukan bytecode).
+    /// DEX minimal valid untuk parser T1 (bukan bytecode): header 0x70 byte,
+    /// tabel `method_ids` (8 byte/entri) dan `class_defs` (32 byte/entri)
+    /// yang benar-benar ada di buffer, dengan offset sesuai.
     fn dex_fixture(class_defs: u32, method_ids: u32) -> Vec<u8> {
-        let mut buf = vec![0u8; 0x70];
+        let method_off: u32 = 0x70;
+        let class_off: u32 = method_off + method_ids * 8;
+        let total: u32 = class_off + class_defs * 32;
+        let mut buf = vec![0u8; total as usize];
         buf[0..4].copy_from_slice(b"dex\n");
         buf[4..7].copy_from_slice(b"035");
         buf[7] = 0;
-        let len = buf.len() as u32;
         put32(&mut buf, 0x28, 0x70);
-        put32(&mut buf, 0x38, len);
+        put32(&mut buf, 0x38, total);
         put32(&mut buf, 0x60, method_ids);
+        put32(&mut buf, 0x64, if method_ids > 0 { method_off } else { 0 });
         put32(&mut buf, 0x68, class_defs);
+        put32(&mut buf, 0x6c, if class_defs > 0 { class_off } else { 0 });
         buf
     }
 
