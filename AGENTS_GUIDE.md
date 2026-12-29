@@ -77,6 +77,23 @@ Setelah tiap push, lapor 1–2 kalimat: `Pushed [scope] message — CI: X`.
 - Error UI memakai kode machine-readable (`not_apk`, `no_dex`, `unreadable`,
   `empty_path`, `panic`) + pesan user-readable; tidak ada `catch {}` kosong.
 
+## Catatan hotfix rev B.1 (pelajaran)
+
+- Parser biner harus diuji terhadap **berkas nyata**, bukan hanya fixture
+  buatan sendiri: fixture rev B memakai offset header DEX yang sama-sama salah
+  sehingga bug lolos. Cek cepat: `analyze_apk` pada `app-debug.apk` harus
+  `ok=true` (12 dex, ~13k class, 3 native lib saat rev B.1).
+- Offset header DEX resmi: `file_size 0x20`, `header_size 0x24`,
+  `endian_tag 0x28`, `string_ids 0x38/0x3c`, `type_ids 0x40/0x44`,
+  `proto_ids 0x48/0x4c`, `field_ids 0x50/0x54`, `method_ids 0x58/0x5c`,
+  `class_defs 0x60/0x64`, `data 0x68/0x6c`.
+- Tabel `*_ids` = array yang **mulai di offset** `*_ids_off`; elemen ke-i ada
+  di `off + i * ukuran_entri`. Jangan pernah memperlakukan nilai elemen
+  pertama sebagai base.
+- Semua baca byte lewat helper checked (`u32_at`/`u16_at`), ukuran entry DEX
+  dibatasi (`read_bounded`, 128 MiB), dan panic hook global menyimpan
+  payload + lokasi untuk ditampilkan di kartu error (tanpa adb).
+
 ## Dokumen pendamping
 
 - `KNOWLEDGE_GRAPH.md` — peta komponen, edge, ADR, dan batas (snapshot 29 Des 2026).

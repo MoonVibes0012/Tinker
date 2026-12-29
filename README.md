@@ -5,7 +5,7 @@
 Personal productivity Android app — **offline-first**, tanpa backend, tanpa login, tanpa analytics.
 Dua fitur: **Rustify** (analisis APK → blueprint Rust) dan **FastLog** (logcat viewer Rust-accelerated).
 
-> **Status: rev B — Rustify T1 aktif.** Analisis APK offline di Rust (statistik DEX/native/kelas + heuristik nama).
+> **Status: rev B.1 — Rustify T1 aktif (hotfix panic).** Analisis APK offline di Rust (statistik DEX/native/kelas + heuristik nama).
 > FastLog masih placeholder ("Coming in rev C").
 
 ## What
@@ -152,12 +152,60 @@ tanpa izin storage legacy (grant URI per-berkas).
 - Belum ada: scaffold generator (T2, rev C) dan transpile instruksional
   penuh (T3, rev D).
 
+### Format error JSON (rev B.1)
+
+Native selalu mengembalikan `{"ok":false,"error":{...}}`; field `detail`,
+`location`, `context` hanya ada saat relevan:
+
+| `code` | Arti |
+|---|---|
+| `empty_path` | path yang dikirim ke native kosong |
+| `not_apk` | berkas bukan arsip ZIP (magic `PK` tidak ada) |
+| `no_dex` | ZIP valid tapi tidak ada `classes*.dex` di root |
+| `invalid_archive` | ZIP rusak / entry gagal dibaca / kompresi tak didukung |
+| `dex_parse_error` | header DEX rusak, terpotong, atau tabel di luar batas buffer |
+| `dex_too_large` | entry DEX > 128 MiB setelah dekompresi (anti bomb) |
+| `unreadable` | berkas tidak ada / tidak bisa dibuka / I/O gagal |
+| `panic` | panic tak terduga; `detail` = payload, `location` = `file:line`, `context` = panggilan |
+| `copy_failed` | (Kotlin) SAF URI gagal disalin ke cache: SecurityException/IOException/0 byte |
+
+UI menampilkan kartu error dengan tombol **Lihat detail** / **Salin detail**
+(JSON lengkap: kode, pesan, payload panic, lokasi, nama + ukuran berkas,
+path cache, tahap) — cukup screenshot/clipboard dari HP, tanpa `adb logcat`.
+
+### Catatan hotfix rev B.1
+
+- **Akar panic rev B (dua bug, keduanya di parser):**
+  1. `dex.rs` membaca offset header bergeser `0x18` (mis. `string_ids_size`
+     di `0x40` yang sebenarnya `type_ids_size`, `class_defs_size` di `0x68`
+     yang sebenarnya `data_size`). Layout resmi: `file_size 0x20`,
+     `header_size 0x24`, `endian_tag 0x28`, `string_ids 0x38/0x3c`,
+     `type_ids 0x40/0x44`, `proto 0x48/0x4c`, `field 0x50/0x54`,
+     `method_ids 0x58/0x5c`, `class_defs 0x60/0x64`.
+  2. `parse_strings`/`parse_types` memakai `u32_at(off)` (nilai elemen
+     pertama tabel) sebagai base, bukan `off` itu sendiri → offset string
+     sampah → `&b[start..end]` panik (`range start index … out of range`).
+  Fixture rev B tidak menangkapnya karena memakai offset yang sama-sama salah
+  dan `string_ids_size = 0`. Sekarang parser diuji juga terhadap APK nyata
+  (APK debug Tinker sendiri: 12 dex, 12.968 class, 3 native lib → `ok=true`).
+- Sekarang: base tabel = offset tabel; semua baca byte lewat `checked_add` +
+  cek batas (`u32_at`/`u16_at`), `read_string_data` dibatasi 1024 byte,
+  jumlah entri dibatasi ukuran buffer, `class_count`/total memakai
+  `saturating_add`, layout tabel divalidasi sebelum dipakai.
+- `std::panic::set_hook` (sekali) menyimpan payload + lokasi ke slot global;
+  `analyze_apk` dan JNI sama-sama `catch_unwind`; `[profile.release]` memakai
+  `panic = "unwind"` eksplisit.
+- Kotlin: SAF `content://` selalu disalin ke `cacheDir/rustify/picked-<ts>.apk`
+  (validasi > 0 byte, batas 512 MiB), cache lama dibersihkan, file cache
+  dihapus di `finally` setelah analisis.
+
 ## Roadmap
 
 | Rev | Isi |
 |-----|-----|
 | **A** | Walking skeleton: design system, icon, splash, Home, Settings, 2 placeholder, Rust `jniHello`, CI 3 job |
 | **B** ✅ | Rustify T1 — analisis APK offline: statistik dex/native/kelas, kandidat hot-path, skor portabilitas, export JSON |
+| **B.1** ✅ | Hotfix — parser id-table checked bounds, error `dex_parse_error`/`invalid_archive`/`dex_too_large`, panic hook + detail error di layar |
 | **C** | FastLog — parsing + filter + render logcat di Rust, buffer 100k+ baris, benchmark; Rustify T2 scaffold |
 | **D** | Rustify T3 — partial transpile; polish |
 
