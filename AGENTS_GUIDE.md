@@ -57,3 +57,10 @@ Setelah tiap push, lapor 1–2 kalimat: `Pushed [scope] message — CI: X`.
 - Jangan commit `local.properties`, `.env`, `app/src/main/jniLibs/`, `native/rust/target/`.
 - Jangan hardcode warna/dp di layar — pakai token `TinkerTheme` (`colorScheme`, `Spacing`, `Radius`).
 - Jangan tambah library tanpa alasan — jaga APK ramping.
+
+## Dokumen pendamping
+
+- `KNOWLEDGE_GRAPH.md` — peta komponen, edge, ADR, dan batas (snapshot 29 Des 2026).
+- `RENCANA.md` — protokol eksekusi: Definition of Ready/Done, matriks tes, error handling, register bug.
+- `HEMAT_TOKEN.md` — aturan output agent yang hemat token tanpa mengorbankan kualitas.
+- `DESAIN_UI.md` — token, hierarki, state, dan checklist tampilan layar.
