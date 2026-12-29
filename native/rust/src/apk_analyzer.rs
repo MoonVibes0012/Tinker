@@ -576,6 +576,71 @@ mod tests {
         buf
     }
 
+    /// DEX kecil tapi **berisi tabel nyata** (seperti hasil kompilasi): 2 string,
+    /// 1 type, 1 method, 1 class_def. Layout:
+    /// `0x00` header · `0x70` string_ids[2] · `0x78` type_ids[1] ·
+    /// `0x7c` class_defs[1] · `0x9c` data string 0 · `0xb1` data string 1 ·
+    /// `0xc0` method_ids[1].
+    fn realistic_dex_fixture() -> Vec<u8> {
+        let mut buf = vec![0u8; 0xc8];
+        buf[0..4].copy_from_slice(b"dex\n");
+        buf[4..7].copy_from_slice(b"035");
+        buf[7] = 0;
+        put32(&mut buf, 0x28, 0x70);
+        let total = buf.len() as u32;
+        put32(&mut buf, 0x38, total);
+        // string_ids: 2 entri → offset data string 0 dan 1.
+        put32(&mut buf, 0x40, 2);
+        put32(&mut buf, 0x44, 0x70);
+        put32(&mut buf, 0x70, 0x9c);
+        put32(&mut buf, 0x74, 0xb1);
+        // type_ids: 1 entri → string idx 0 ("Lcom/example/Hello;").
+        put32(&mut buf, 0x48, 1);
+        put32(&mut buf, 0x4c, 0x78);
+        put32(&mut buf, 0x78, 0);
+        // method_ids: 1 entri → class_idx 0, proto 0, name_idx 1 ("parseThing").
+        put32(&mut buf, 0x60, 1);
+        put32(&mut buf, 0x64, 0xc0);
+        put32(&mut buf, 0xc4, 1);
+        // class_defs: 1 entri → class_idx 0, super NO_INDEX, source NO_INDEX.
+        put32(&mut buf, 0x68, 1);
+        put32(&mut buf, 0x6c, 0x7c);
+        put32(&mut buf, 0x7c, 0);
+        put32(&mut buf, 0x80, 1);
+        put32(&mut buf, 0x84, 0xffff_ffff);
+        put32(&mut buf, 0x88, 0);
+        put32(&mut buf, 0x8c, 0xffff_ffff);
+        // string_data[0]: uleb128 len 20 + "Lcom/example/Hello;" + NUL.
+        buf[0x9c] = 19;
+        buf[0x9d..0xb0].copy_from_slice(b"Lcom/example/Hello;");
+        // string_data[1]: uleb128 len 10 + "parseThing" + NUL.
+        buf[0xb1] = 10;
+        buf[0xb2..0xbc].copy_from_slice(b"parseThing");
+        buf
+    }
+
+    #[test]
+    fn dex_with_real_string_table_parses_candidates_without_panic() {
+        let dir = temp_dir("real");
+        let apk = dir.join("real.apk");
+        write_zip(&apk, &[("classes.dex", &realistic_dex_fixture())]);
+
+        let value: serde_json::Value =
+            serde_json::from_str(&analyze_apk(apk.to_str().expect("utf8 path")))
+                .expect("JSON valid");
+
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["class_count"], 1);
+        let candidate = &value["candidates"][0];
+        assert_eq!(candidate["class_name"], "Hello");
+        assert_eq!(candidate["method_name"], "parseThing");
+        assert!(candidate["score"].as_u64().is_some_and(|s| s >= 55));
+        assert_eq!(value["portability"][0]["class_name"], "Hello");
+        assert_eq!(value["portability"][0]["score"], 100);
+
+        fs::remove_dir_all(&dir).ok();
+    }
+
     fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
         let file = fs::File::create(path).expect("buat fixture");
         let mut writer = zip::ZipWriter::new(file);
