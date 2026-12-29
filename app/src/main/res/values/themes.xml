@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Tema utama setelah splash (Compose menggambar UI di atas windowBackground paper). -->
+    <style name="Theme.Tinker" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@drawable/splash_bg</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <!-- Splash API 31+ via core-splashscreen; di API 26–30 library memakai fallback windowBackground. -->
+    <style name="Theme.Tinker.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/paper</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_sparkle</item>
+        <item name="postSplashScreenTheme">@style/Theme.Tinker</item>
+    </style>
+
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fallback splash API 26–30: paper + Sparkle centered, tanpa wordmark -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/paper" />
+    <item
+        android:width="100dp"
+        android:height="100dp"
+        android:drawable="@drawable/ic_splash_sparkle"
+        android:gravity="center" />
+</layer-list>
