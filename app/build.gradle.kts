@@ -65,6 +65,9 @@ dependencies {
     implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // Parser JSON laporan native. Versi standalone supaya tes JVM (testDebugUnitTest)
+    // tidak bergantung pada stub org.json di android.jar.
+    implementation("org.json:json:20240303")
 
     testImplementation("junit:junit:4.13.2")
 }
