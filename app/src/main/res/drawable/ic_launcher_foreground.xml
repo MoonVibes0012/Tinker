@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher foreground: Sparkle di dalam safe zone 108dp -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M54,20 C56.5,40 68,51.5 88,54 C68,56.5 56.5,68 54,88 C51.5,68 40,56.5 20,54 C40,51.5 51.5,40 54,20 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="88"
+                android:endY="88"
+                android:startX="20"
+                android:startY="20"
+                android:type="linear">
+                <item android:color="#FFE76F51" android:offset="0" />
+                <item android:color="#FFF4A261" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
