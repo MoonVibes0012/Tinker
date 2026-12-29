@@ -29,6 +29,32 @@ class ApkAnalyzerBridgeTest {
     }
 
     @Test
+    fun `panic error json keeps detail location and context`() {
+        val raw = """{"ok":false,"error":{"code":"panic","message":"Analisis gagal di native (panic).","detail":"range start index 1868778515 out of range","location":"src/apk_analyzer.rs:239","context":"analyze_apk: /cache/rustify/picked-1.apk"}}"""
+
+        val result = ApkAnalyzerBridge.parse(raw)
+
+        assertTrue(result is AnalyzeResult.Error)
+        val error = result as AnalyzeResult.Error
+        assertEquals("panic", error.code)
+        assertEquals("range start index 1868778515 out of range", error.detail)
+        assertEquals("src/apk_analyzer.rs:239", error.location)
+        assertEquals("analyze_apk: /cache/rustify/picked-1.apk", error.context)
+    }
+
+    @Test
+    fun `dex_parse_error maps to Error without detail when absent`() {
+        val raw = """{"ok":false,"error":{"code":"dex_parse_error","message":"DEX tidak bisa dibaca."}}"""
+
+        val result = ApkAnalyzerBridge.parse(raw) as AnalyzeResult.Error
+
+        assertEquals("dex_parse_error", result.code)
+        assertEquals(null, result.detail)
+        assertEquals(null, result.location)
+        assertEquals(null, result.context)
+    }
+
+    @Test
     fun `success json maps to report stats and lists`() {
         val raw = """{
           "ok": true,

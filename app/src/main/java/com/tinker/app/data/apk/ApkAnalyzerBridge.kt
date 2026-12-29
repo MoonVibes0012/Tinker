@@ -11,7 +11,20 @@ import org.json.JSONObject
 /** Hasil analisis APK — sukses berisi [ApkReport], gagal berisi kode + pesan. */
 sealed interface AnalyzeResult {
     data class Success(val report: ApkReport) : AnalyzeResult
-    data class Error(val code: String, val message: String) : AnalyzeResult
+
+    /**
+     * Gagal dengan kode machine-readable (`not_apk`, `no_dex`,
+     * `invalid_archive`, `dex_parse_error`, `dex_too_large`, `unreadable`,
+     * `panic`, …) plus detail teknis opsional yang bisa ditampilkan/disalin
+     * user dari HP tanpa adb.
+     */
+    data class Error(
+        val code: String,
+        val message: String,
+        val detail: String? = null,
+        val location: String? = null,
+        val context: String? = null,
+    ) : AnalyzeResult
 }
 
 /**
@@ -33,6 +46,8 @@ object ApkAnalyzerBridge {
                 AnalyzeResult.Error(
                     code = "panic",
                     message = "Hasil native tidak valid: ${it.message ?: "unknown error"}",
+                    detail = it.javaClass.simpleName + ": " + (it.message ?: "unknown error"),
+                    context = "analyzeApk: $absolutePath",
                 )
             }
 
@@ -43,6 +58,9 @@ object ApkAnalyzerBridge {
             return AnalyzeResult.Error(
                 code = err?.optString("code").orEmpty().ifEmpty { "unknown" },
                 message = err?.optString("message").orEmpty().ifEmpty { "Analisis gagal." },
+                detail = err?.optString("detail")?.takeIf { it.isNotEmpty() && it != "null" },
+                location = err?.optString("location")?.takeIf { it.isNotEmpty() && it != "null" },
+                context = err?.optString("context")?.takeIf { it.isNotEmpty() && it != "null" },
             )
         }
 
