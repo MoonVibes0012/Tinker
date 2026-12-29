@@ -9,14 +9,18 @@
 //! | Offset | Field |
 //! |---|---|
 //! | `0x00` | magic `dex\n` + versi 3 digit + NUL |
-//! | `0x28` | `header_size` |
-//! | `0x38` | `file_size` |
-//! | `0x40` | `string_ids_size` / `0x44` `string_ids_off` |
-//! | `0x48` | `type_ids_size` / `0x4c` `type_ids_off` |
-//! | `0x50` | `proto_ids_size` / `0x54` `proto_ids_off` |
-//! | `0x58` | `field_ids_size` / `0x5c` `field_ids_off` |
-//! | `0x60` | `method_ids_size` / `0x64` `method_ids_off` |
-//! | `0x68` | `class_defs_size` / `0x6c` `class_defs_off` |
+//! | `0x08` | checksum (u32) + `0x0c` signature (20 byte) |
+//! | `0x20` | `file_size` |
+//! | `0x24` | `header_size` |
+//! | `0x28` | `endian_tag` (harus `0x12345678`) |
+//! | `0x34` | `map_off` |
+//! | `0x38` | `string_ids_size` / `0x3c` `string_ids_off` |
+//! | `0x40` | `type_ids_size` / `0x44` `type_ids_off` |
+//! | `0x48` | `proto_ids_size` / `0x4c` `proto_ids_off` |
+//! | `0x50` | `field_ids_size` / `0x54` `field_ids_off` |
+//! | `0x58` | `method_ids_size` / `0x5c` `method_ids_off` |
+//! | `0x60` | `class_defs_size` / `0x64` `class_defs_off` |
+//! | `0x68` | `data_size` / `0x6c` `data_off` |
 
 /// Panjang minimum header DEX standar (`0x70`).
 pub const DEX_HEADER_BYTES: usize = 0x70;
@@ -51,6 +55,8 @@ pub enum DexHeaderError {
     BadMagic,
     /// Digit versi tidak dikenal (bukan 035–039).
     BadVersion,
+    /// `endian_tag` bukan little-endian standar `0x12345678`.
+    BadEndian,
 }
 
 impl std::fmt::Display for DexHeaderError {
@@ -59,6 +65,7 @@ impl std::fmt::Display for DexHeaderError {
             DexHeaderError::TooShort => "header DEX terlalu pendek (< 0x70 byte)",
             DexHeaderError::BadMagic => "magic bukan `dex\\n`",
             DexHeaderError::BadVersion => "versi DEX tidak dikenal (harus 035–039)",
+            DexHeaderError::BadEndian => "endian_tag bukan little-endian 0x12345678",
         };
         write!(f, "{msg}")
     }
@@ -94,22 +101,26 @@ pub fn parse_dex_header(bytes: &[u8]) -> Result<DexHeader, DexHeaderError> {
         _ => return Err(DexHeaderError::BadVersion),
     };
 
+    if u32_le(bytes, 0x28) != 0x1234_5678 {
+        return Err(DexHeaderError::BadEndian);
+    }
+
     Ok(DexHeader {
         version,
-        file_size: u32_le(bytes, 0x38),
-        header_size: u32_le(bytes, 0x28),
-        string_ids_size: u32_le(bytes, 0x40),
-        string_ids_off: u32_le(bytes, 0x44),
-        type_ids_size: u32_le(bytes, 0x48),
-        type_ids_off: u32_le(bytes, 0x4c),
-        proto_ids_size: u32_le(bytes, 0x50),
-        proto_ids_off: u32_le(bytes, 0x54),
-        field_ids_size: u32_le(bytes, 0x58),
-        field_ids_off: u32_le(bytes, 0x5c),
-        method_ids_size: u32_le(bytes, 0x60),
-        method_ids_off: u32_le(bytes, 0x64),
-        class_defs_size: u32_le(bytes, 0x68),
-        class_defs_off: u32_le(bytes, 0x6c),
+        file_size: u32_le(bytes, 0x20),
+        header_size: u32_le(bytes, 0x24),
+        string_ids_size: u32_le(bytes, 0x38),
+        string_ids_off: u32_le(bytes, 0x3c),
+        type_ids_size: u32_le(bytes, 0x40),
+        type_ids_off: u32_le(bytes, 0x44),
+        proto_ids_size: u32_le(bytes, 0x48),
+        proto_ids_off: u32_le(bytes, 0x4c),
+        field_ids_size: u32_le(bytes, 0x50),
+        field_ids_off: u32_le(bytes, 0x54),
+        method_ids_size: u32_le(bytes, 0x58),
+        method_ids_off: u32_le(bytes, 0x5c),
+        class_defs_size: u32_le(bytes, 0x60),
+        class_defs_off: u32_le(bytes, 0x64),
     })
 }
 
@@ -121,15 +132,18 @@ mod tests {
         buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
 
+    /// Header DEX dengan layout offset **sesuai format resmi** (bukan sekadar
+    /// cocok dengan parser): file_size 0x20, header_size 0x24, endian_tag 0x28.
     fn valid_header_bytes(class_defs: u32, method_ids: u32) -> Vec<u8> {
         let mut buf = vec![0u8; DEX_HEADER_BYTES];
         buf[0..4].copy_from_slice(b"dex\n");
         buf[4..7].copy_from_slice(b"035");
         buf[7] = 0;
-        put32(&mut buf, 0x28, DEX_HEADER_BYTES as u32);
-        put32(&mut buf, 0x38, DEX_HEADER_BYTES as u32);
-        put32(&mut buf, 0x60, method_ids);
-        put32(&mut buf, 0x68, class_defs);
+        put32(&mut buf, 0x20, DEX_HEADER_BYTES as u32);
+        put32(&mut buf, 0x24, DEX_HEADER_BYTES as u32);
+        put32(&mut buf, 0x28, 0x1234_5678);
+        put32(&mut buf, 0x58, method_ids);
+        put32(&mut buf, 0x60, class_defs);
         buf
     }
 
@@ -156,6 +170,14 @@ mod tests {
         bytes[0..4].copy_from_slice(b"PK\x03\x04");
         let err = parse_dex_header(&bytes).expect_err("magic rusak harus error");
         assert_eq!(err, DexHeaderError::BadMagic);
+    }
+
+    #[test]
+    fn rejects_bad_endian_tag() {
+        let mut bytes = valid_header_bytes(1, 1);
+        put32(&mut bytes, 0x28, 0x7856_3412);
+        let err = parse_dex_header(&bytes).expect_err("endian salah harus error");
+        assert_eq!(err, DexHeaderError::BadEndian);
     }
 
     #[test]

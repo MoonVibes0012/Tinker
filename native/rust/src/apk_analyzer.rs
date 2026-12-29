@@ -794,12 +794,13 @@ mod tests {
         buf[0..4].copy_from_slice(b"dex\n");
         buf[4..7].copy_from_slice(b"035");
         buf[7] = 0;
-        put32(&mut buf, 0x28, 0x70);
-        put32(&mut buf, 0x38, total);
-        put32(&mut buf, 0x60, method_ids);
-        put32(&mut buf, 0x64, if method_ids > 0 { method_off } else { 0 });
-        put32(&mut buf, 0x68, class_defs);
-        put32(&mut buf, 0x6c, if class_defs > 0 { class_off } else { 0 });
+        put32(&mut buf, 0x24, 0x70);
+        put32(&mut buf, 0x20, total);
+        put32(&mut buf, 0x28, 0x1234_5678);
+        put32(&mut buf, 0x58, method_ids);
+        put32(&mut buf, 0x5c, if method_ids > 0 { method_off } else { 0 });
+        put32(&mut buf, 0x60, class_defs);
+        put32(&mut buf, 0x64, if class_defs > 0 { class_off } else { 0 });
         buf
     }
 
@@ -815,23 +816,25 @@ mod tests {
         buf[7] = 0;
         put32(&mut buf, 0x28, 0x70);
         let total = buf.len() as u32;
-        put32(&mut buf, 0x38, total);
+        put32(&mut buf, 0x20, total);
+        put32(&mut buf, 0x24, 0x70);
+        put32(&mut buf, 0x28, 0x1234_5678);
         // string_ids: 2 entri → offset data string 0 dan 1.
-        put32(&mut buf, 0x40, 2);
-        put32(&mut buf, 0x44, 0x70);
+        put32(&mut buf, 0x38, 2);
+        put32(&mut buf, 0x3c, 0x70);
         put32(&mut buf, 0x70, 0x9c);
         put32(&mut buf, 0x74, 0xb1);
         // type_ids: 1 entri → string idx 0 ("Lcom/example/Hello;").
-        put32(&mut buf, 0x48, 1);
-        put32(&mut buf, 0x4c, 0x78);
+        put32(&mut buf, 0x40, 1);
+        put32(&mut buf, 0x44, 0x78);
         put32(&mut buf, 0x78, 0);
         // method_ids: 1 entri → class_idx 0, proto 0, name_idx 1 ("parseThing").
-        put32(&mut buf, 0x60, 1);
-        put32(&mut buf, 0x64, 0xc0);
+        put32(&mut buf, 0x58, 1);
+        put32(&mut buf, 0x5c, 0xc0);
         put32(&mut buf, 0xc4, 1);
         // class_defs: 1 entri → class_idx 0, super NO_INDEX, source NO_INDEX.
-        put32(&mut buf, 0x68, 1);
-        put32(&mut buf, 0x6c, 0x7c);
+        put32(&mut buf, 0x60, 1);
+        put32(&mut buf, 0x64, 0x7c);
         put32(&mut buf, 0x7c, 0);
         put32(&mut buf, 0x80, 1);
         put32(&mut buf, 0x84, 0xffff_ffff);
@@ -982,7 +985,7 @@ mod tests {
     #[test]
     fn out_of_range_table_offset_returns_dex_parse_error() {
         let mut bytes = realistic_dex_fixture();
-        put32(&mut bytes, 0x44, 0xffff_0000); // string_ids_off di luar buffer
+        put32(&mut bytes, 0x3c, 0xffff_0000); // string_ids_off di luar buffer
         let value = analyze_bytes("badoff", &bytes);
 
         assert_eq!(value["ok"], false);
@@ -995,7 +998,7 @@ mod tests {
     #[test]
     fn table_count_exceeding_buffer_returns_dex_parse_error() {
         let mut bytes = realistic_dex_fixture();
-        put32(&mut bytes, 0x60, 1_000_000); // method_ids_size raksasa
+        put32(&mut bytes, 0x58, 1_000_000); // method_ids_size raksasa
         let value = analyze_bytes("badcount", &bytes);
 
         assert_eq!(value["error"]["code"], "dex_parse_error");
