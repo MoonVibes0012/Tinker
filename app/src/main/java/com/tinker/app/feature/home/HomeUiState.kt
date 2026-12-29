@@ -19,7 +19,7 @@ data class HomeUiState(
         FeatureCard(
             id = "fastlog",
             title = "FastLog",
-            description = "Viewer logcat Rust-accelerated per-app",
+            description = "Logcat Rust-accelerated: live app ini + import dump",
         ),
     ),
 )
