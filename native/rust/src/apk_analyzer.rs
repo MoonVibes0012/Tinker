@@ -15,6 +15,7 @@
 //! perkiraan nama, bukan ukuran akurat.
 
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read as _;
 use std::path::Path;
@@ -169,6 +170,285 @@ fn is_native_lib(name: &str) -> bool {
         .is_some_and(|rest| rest.ends_with(".so") && !rest.ends_with('/'))
 }
 
+// ── Parser ringan id-table (string/type/method/class_def) — TIDAK ada
+// ── pembacaan code item/bytecode. Semua best-effort: rusak → kosong.
+
+/// class_def: (class_type_idx, super_type_idx, source_string_idx, interface_type_idx).
+type ClassDefRow = (u32, u32, Option<u32>, Vec<u16>);
+
+struct DexData {
+    strings: Vec<String>,
+    /// type_ids → index ke `strings` (descriptor `Lcom/foo/Bar;`).
+    types: Vec<u32>,
+    /// method_id: (class_type_idx, name_string_idx).
+    methods: Vec<(u16, u32)>,
+    classes: Vec<ClassDefRow>,
+}
+
+fn u32_at(b: &[u8], off: u32) -> Option<u32> {
+    let o = off as usize;
+    if off == 0 || o + 4 > b.len() {
+        return None;
+    }
+    Some(u32::from_le_bytes(b[o..o + 4].try_into().ok()?))
+}
+
+fn u16_at(b: &[u8], off: u32) -> Option<u16> {
+    let o = off as usize;
+    if off == 0 || o + 2 > b.len() {
+        return None;
+    }
+    Some(u16::from_le_bytes([b[o], b[o + 1]]))
+}
+
+fn uleb128(b: &[u8], pos: &mut usize) -> Option<u32> {
+    let mut value: u32 = 0;
+    for shift in (0..=28).step_by(7) {
+        if *pos >= b.len() {
+            return None;
+        }
+        let byte = b[*pos];
+        *pos += 1;
+        value |= ((byte & 0x7f) as u32) << shift;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn parse_strings(b: &[u8], off: u32, count: u32) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(list_base) = u32_at(b, off) else {
+        return out;
+    };
+    for i in 0..count as usize {
+        let Some(abs) = list_base.checked_add(4 * i as u32) else {
+            break;
+        };
+        let Some(str_off) = u32_at(b, abs) else {
+            break;
+        };
+        let mut pos = str_off as usize;
+        let _len = uleb128(b, &mut pos);
+        let start = pos;
+        let mut end = start;
+        while end < b.len() && b[end] != 0 {
+            end += 1;
+        }
+        out.push(String::from_utf8_lossy(&b[start..end]).into_owned());
+    }
+    out
+}
+
+fn parse_types(b: &[u8], off: u32, count: u32) -> Vec<u32> {
+    let mut out = Vec::new();
+    for i in 0..count as usize {
+        let base = u32_at(b, off)
+            .and_then(|v| u32_at(b, v.checked_add(4 * i as u32)?))
+            .unwrap_or(0);
+        out.push(base);
+    }
+    out
+}
+
+fn parse_methods(b: &[u8], off: u32, count: u32) -> Option<Vec<(u16, u32)>> {
+    let mut out = Vec::new();
+    for i in 0..count as usize {
+        let base = off.checked_add(8 * i as u32)?;
+        let class_idx = u16_at(b, base)?;
+        let name_idx = u32_at(b, base.checked_add(4)?)?;
+        out.push((class_idx, name_idx));
+    }
+    Some(out)
+}
+
+fn parse_classes(b: &[u8], off: u32, count: u32) -> Option<Vec<ClassDefRow>> {
+    let mut out = Vec::new();
+    for i in 0..count as usize {
+        let base = off.checked_add(32 * i as u32)?;
+        let class_idx = u32_at(b, base)?;
+        let super_idx = u32_at(b, base.checked_add(8)?)?;
+        let ifaces_off = u32_at(b, base.checked_add(12)?)?;
+        let source_raw = u32_at(b, base.checked_add(16)?)?;
+        let source = (source_raw != 0xffff_ffff).then_some(source_raw);
+        let mut interfaces = Vec::new();
+        if ifaces_off != 0 {
+            let count_if = u32_at(b, ifaces_off).unwrap_or(0);
+            for j in 0..count_if as usize {
+                let entry = u16_at(b, ifaces_off.checked_add(4 + 2 * j as u32)?)?;
+                interfaces.push(entry);
+            }
+        }
+        out.push((class_idx, super_idx, source, interfaces));
+    }
+    Some(out)
+}
+
+fn dex_data(bytes: &[u8], header: &DexHeader) -> DexData {
+    DexData {
+        strings: parse_strings(bytes, header.string_ids_off, header.string_ids_size),
+        types: parse_types(bytes, header.type_ids_off, header.type_ids_size),
+        methods: parse_methods(bytes, header.method_ids_off, header.method_ids_size)
+            .unwrap_or_default(),
+        classes: parse_classes(bytes, header.class_defs_off, header.class_defs_size)
+            .unwrap_or_default(),
+    }
+}
+
+fn descriptor(data: &DexData, type_idx: u32) -> Option<&str> {
+    let string_idx = *data.types.get(type_idx as usize)?;
+    data.strings.get(string_idx as usize).map(String::as_str)
+}
+
+/// `Lcom/foo/Bar;` → `Bar` (heuristik nama, bukan resolusi paket penuh).
+fn simple_class_name(descriptor: &str) -> String {
+    let stripped = descriptor.strip_prefix('L').unwrap_or(descriptor);
+    let stripped = stripped.strip_suffix(';').unwrap_or(stripped);
+    let base = stripped.rsplit('/').next().unwrap_or(stripped);
+    base.chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_')
+        .collect()
+}
+
+// ── Heuristik kandidat hot-path (lihat rumus di README) ─────────────────────
+
+/// Pola nama method yang umum di jalur panas (heuristik nama, bukan profil runtime).
+const HOT_KEYWORDS: [&str; 15] = [
+    "parse", "load", "query", "render", "format", "tokenize", "process", "compute", "decode",
+    "encode", "serialize", "read", "write", "scan", "filter",
+];
+
+fn build_candidates(dexes: &[DexData]) -> Vec<CandidateJson> {
+    let mut frequency: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut rows: Vec<(String, String, String)> = Vec::new();
+
+    for data in dexes {
+        for &(class_type, name_idx) in &data.methods {
+            let Some(class_desc) = descriptor(data, class_type as u32) else {
+                continue;
+            };
+            let Some(method) = data.strings.get(name_idx as usize) else {
+                continue;
+            };
+            let lower = method.to_lowercase();
+            frequency
+                .entry(lower.clone())
+                .or_default()
+                .insert(class_desc.to_string());
+            rows.push((class_desc.to_string(), method.clone(), lower));
+        }
+    }
+
+    let mut out = Vec::new();
+    for (class_desc, method, lower) in rows {
+        let mut score: u32 = 0;
+        let mut reason = String::new();
+        if let Some(kw) = HOT_KEYWORDS.iter().find(|k| lower.contains(**k)) {
+            score += 55;
+            reason = format!("keyword: {kw}");
+        }
+        let classes_with_name = frequency.get(&lower).map(BTreeSet::len).unwrap_or(0);
+        let popularity_bonus = (classes_with_name.min(6) as u32) * 5;
+        score += popularity_bonus;
+        if popularity_bonus > 0 && reason.is_empty() {
+            reason = format!("muncul di {classes_with_name} kelas");
+        }
+        if score < 40 {
+            continue;
+        }
+        out.push(CandidateJson {
+            class_name: simple_class_name(&class_desc),
+            method_name: method,
+            score: score.min(100) as u8,
+            reason,
+        });
+    }
+
+    out.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.class_name.cmp(&b.class_name))
+            .then_with(|| a.method_name.cmp(&b.method_name))
+    });
+    out.dedup_by(|a, b| a.class_name == b.class_name && a.method_name == b.method_name);
+    out.truncate(5);
+    out
+}
+
+// ── Heuristik skor portabilitas Rust 0–100 (lihat rumus di README) ──────────
+
+/// Substring nama yang khas komponen UI/framework Android (skor rendah).
+const ANDROID_NAME_HINTS: [&str; 7] = [
+    "Activity",
+    "Fragment",
+    "View",
+    "Adapter",
+    "Service",
+    "Receiver",
+    "Provider",
+];
+
+fn build_portability(dexes: &[DexData]) -> Vec<PortabilityJson> {
+    let mut seen = BTreeSet::new();
+    let mut rows = Vec::new();
+
+    for data in dexes {
+        for &(class_idx, super_idx, _source, ref interfaces) in &data.classes {
+            let Some(desc) = descriptor(data, class_idx) else {
+                continue;
+            };
+            if !seen.insert(desc.to_string()) {
+                continue;
+            }
+            let simple = simple_class_name(desc);
+            let mut penalty: u32 = 0;
+            let mut notes: Vec<String> = Vec::new();
+
+            for hint in ANDROID_NAME_HINTS {
+                if simple.contains(hint) {
+                    let tag = hint.to_lowercase();
+                    if !notes.contains(&tag) {
+                        penalty += 18;
+                        notes.push(tag);
+                    }
+                }
+            }
+            if descriptor(data, super_idx).is_some_and(|s| s.starts_with("Landroid/")) {
+                penalty += 35;
+                notes.push("extends android.*".to_string());
+            }
+            let android_iface = interfaces.iter().any(|&t| {
+                descriptor(data, t as u32).is_some_and(|s| s.starts_with("Landroid/"))
+            });
+            if android_iface {
+                penalty += 15;
+                notes.push("implements android.*".to_string());
+            }
+
+            let score = 100u32.saturating_sub(penalty.min(100)) as u8;
+            let note = if notes.is_empty() {
+                "plain class — kandidat portabel".to_string()
+            } else {
+                notes.join(", ")
+            };
+            rows.push(PortabilityJson {
+                class_name: simple,
+                score,
+                note,
+            });
+        }
+    }
+
+    rows.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.class_name.cmp(&b.class_name))
+    });
+    rows.truncate(5);
+    rows
+}
+
 // ── Implementasi ────────────────────────────────────────────────────────────
 
 fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
@@ -220,6 +500,7 @@ fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
     }
 
     let mut dexes: Vec<DexInfoJson> = Vec::new();
+    let mut dex_tables: Vec<DexData> = Vec::new();
     let mut class_count: u32 = 0;
 
     for (name, _size) in &dex_names {
@@ -233,6 +514,7 @@ fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
         let header: DexHeader = parse_dex_header(&buf)
             .map_err(|e| AnalyzeError::Unreadable(format!("header {name}: {e}")))?;
         class_count += header.class_defs_size;
+        dex_tables.push(dex_data(&buf, &header));
         dexes.push(DexInfoJson {
             name: name.clone(),
             version: header.version,
@@ -247,6 +529,9 @@ fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
         });
     }
 
+    let candidates = build_candidates(&dex_tables);
+    let portability = build_portability(&dex_tables);
+
     Ok(ReportJson {
         ok: true,
         error: None,
@@ -259,8 +544,8 @@ fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
         native_total_size_bytes: native_total,
         native_libs,
         class_count,
-        candidates: Vec::new(),
-        portability: Vec::new(),
+        candidates,
+        portability,
     })
 }
 
@@ -379,5 +664,55 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&analyze_apk("   ")).expect("JSON error valid");
         assert_eq!(value["error"]["code"], "empty_path");
+    }
+
+    #[test]
+    fn keyword_method_becomes_candidate() {
+        let data = DexData {
+            strings: vec!["Lcom/example/Loader;".to_string(), "loadConfig".to_string()],
+            types: vec![0],
+            methods: vec![(0u16, 1u32)],
+            classes: vec![],
+        };
+        let out = build_candidates(&[data]);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].score >= 55);
+        assert!(out[0].reason.starts_with("keyword"));
+        assert_eq!(out[0].class_name, "Loader");
+    }
+
+    #[test]
+    fn activity_class_scores_below_plain_class() {
+        let activity = DexData {
+            strings: vec![
+                "Lcom/example/MainActivity;".to_string(),
+                "Landroid/app/Activity;".to_string(),
+            ],
+            types: vec![0, 1],
+            methods: vec![],
+            classes: vec![(0u32, 1u32, None, vec![])],
+        };
+        let plain = DexData {
+            strings: vec![
+                "Lcom/example/Model;".to_string(),
+                "Lcom/example/Base;".to_string(),
+            ],
+            types: vec![0, 1],
+            methods: vec![],
+            classes: vec![(0u32, 1u32, None, vec![])],
+        };
+        let out = build_portability(&[activity, plain]);
+        let plain_score = out
+            .iter()
+            .find(|p| p.class_name == "Model")
+            .map(|p| p.score)
+            .expect("plain class masuk daftar");
+        let activity_score = out
+            .iter()
+            .find(|p| p.class_name == "MainActivity")
+            .map(|p| p.score)
+            .expect("activity masuk daftar");
+        assert!(plain_score > activity_score);
+        assert_eq!(plain_score, 100);
     }
 }
