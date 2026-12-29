@@ -24,4 +24,15 @@ class ApkReportTest {
 
         assertEquals(0L, hotPath.callCount)
     }
+
+    @Test
+    fun `new T1 report starts with empty heuristics`() {
+        val report = ApkReport()
+
+        assertTrue(report.dexes.isEmpty())
+        assertTrue(report.candidates.isEmpty())
+        assertTrue(report.portability.isEmpty())
+        assertEquals(0, report.dexCount)
+        assertEquals(0, report.nativeLibCount)
+    }
 }
