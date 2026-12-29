@@ -37,10 +37,19 @@ pub extern "system" fn Java_com_tinker_app_TinkerNative_analyzeApk(
 ) -> jstring {
     let path: String = match env.get_string(&path) {
         Ok(java_path) => String::from(java_path),
-        Err(_) => return emit_json(&mut env, crate::apk_analyzer::panic_error_json()),
+        Err(err) => {
+            return emit_json(
+                &mut env,
+                crate::apk_analyzer::panic_error_json_with(&format!("get_string JNI: {err}")),
+            )
+        }
     };
 
+    // analyze_apk sudah punya catch_unwind sendiri; ini lapis kedua untuk
+    // panic di glue JNI. Detail panic diambil dari hook global (lib.rs).
+    let context = format!("analyzeApk: {path}");
     let analysis = std::panic::catch_unwind(|| crate::apk_analyzer::analyze_apk(&path));
-    let json = analysis.unwrap_or_else(|_| crate::apk_analyzer::panic_error_json());
+    let json = analysis
+        .unwrap_or_else(|_| crate::apk_analyzer::panic_error_json_with(&context));
     emit_json(&mut env, json)
 }

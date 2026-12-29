@@ -183,18 +183,56 @@ pub fn error_json(err: &AnalyzeError) -> String {
     })
 }
 
+/// JSON error untuk panic: `code=panic` + `detail` (payload panic),
+/// `location` (`file:line`), dan `context` — semuanya bisa dibaca user
+/// langsung dari HP tanpa `adb logcat`.
 pub fn panic_error_json() -> String {
-    error_json(&AnalyzeError::Panic)
+    panic_error_json_with("analyze_apk")
+}
+
+pub fn panic_error_json_with(context: &str) -> String {
+    let record = crate::take_last_panic();
+    let envelope = ErrorEnvelope {
+        ok: false,
+        error: ErrorPayload {
+            code: AnalyzeError::Panic.code().to_string(),
+            message: AnalyzeError::Panic.message(),
+            detail: Some(
+                record
+                    .as_ref()
+                    .map(|r| r.payload.clone())
+                    .unwrap_or_else(|| "payload panic tidak tertangkap hook".to_string()),
+            ),
+            location: Some(
+                record
+                    .as_ref()
+                    .map(|r| r.location.clone())
+                    .unwrap_or_else(|| "unknown".to_string()),
+            ),
+            context: Some(context.to_string()),
+        },
+    };
+    serde_json::to_string(&envelope).unwrap_or_else(|_| {
+        r#"{"ok":false,"error":{"code":"panic","message":"serializer JSON gagal"}}"#.to_string()
+    })
 }
 
 /// Entry point JNI: selalu mengembalikan String JSON; kegagalan jadi
 /// `{ok:false,error:{code,message,...}}`, bukan panic yang menyeberang ke JVM.
+/// Badan analisis dibungkus `catch_unwind` di sini (lapis kedua setelah
+/// `catch_unwind` di `jni_bridge`), jadi pemanggil host pun tidak pernah panic.
 pub fn analyze_apk(path: &str) -> String {
-    match analyze_apk_impl(path) {
-        Ok(report) => serde_json::to_string(&report).unwrap_or_else(|e| {
+    crate::install_panic_hook();
+    let _ = crate::take_last_panic();
+    let context = format!("analyze_apk: {path}");
+
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| analyze_apk_impl(path)));
+    match outcome {
+        Ok(Ok(report)) => serde_json::to_string(&report).unwrap_or_else(|e| {
             error_json(&AnalyzeError::Unreadable(format!("serializer: {e}")))
         }),
-        Err(err) => error_json(&err),
+        Ok(Err(err)) => error_json(&err),
+        Err(_) => panic_error_json_with(&context),
     }
 }
 
@@ -917,6 +955,22 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&analyze_apk("   ")).expect("JSON error valid");
         assert_eq!(value["error"]["code"], "empty_path");
+    }
+
+    #[test]
+    fn panic_error_json_carries_detail_location_and_context() {
+        crate::install_panic_hook();
+        let caught = std::panic::catch_unwind(|| panic!("uji payload panik"));
+        assert!(caught.is_err());
+
+        let raw = panic_error_json_with("analyze_apk: /cache/picked.apk");
+        let value: serde_json::Value = serde_json::from_str(&raw).expect("JSON error valid");
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "panic");
+        assert!(value["error"]["message"].as_str().is_some_and(|m| !m.is_empty()));
+        assert!(value["error"]["detail"].as_str().is_some_and(|d| !d.is_empty()));
+        assert!(value["error"]["location"].as_str().is_some_and(|l| !l.is_empty()));
+        assert_eq!(value["error"]["context"], "analyze_apk: /cache/picked.apk");
     }
 
     #[test]
