@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+      FastLog M3 (live PID app lain) butuh READ_LOGS (signature|privileged|development).
+      App third-party TIDAK bisa mendapatkannya lewat dialog runtime — hanya lewat
+      `adb shell pm grant com.tinker.app android.permission.READ_LOGS` (debug build /
+      development). Tanpa grant, FastLog tetap jalan di mode Own + Import.
+    -->
+    <uses-permission
+        android:name="android.permission.READ_LOGS"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:name=".TinkerApp"
