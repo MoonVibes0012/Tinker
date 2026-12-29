@@ -38,24 +38,55 @@ class RustifyViewModel(
     fun onApkPicked(uri: Uri, context: Context) {
         _uiState.value = RustifyUiState.Loading
         viewModelScope.launch {
+            val displayName = ApkPicker.displayName(context, uri)
             val copied = ApkPicker.copyToInternalCache(context, uri)
-            val path = copied.getOrElse {
+            val path = copied.getOrElse { err ->
+                // copy_failed: SecurityException / IOException / ukuran 0 —
+                // bukan panic, dan cache tidak boleh menyisakan file setengah jadi.
+                val reason = err.message ?: err.javaClass.simpleName
                 _uiState.value = RustifyUiState.Error(
-                    code = "unreadable",
-                    message = "Tidak bisa membaca berkas yang dipilih. Coba lagi.",
+                    code = "copy_failed",
+                    message = "Tidak bisa membaca atau menyalin berkas yang dipilih. Coba lagi.",
+                    detailJson = RustifyErrorDetail.build(
+                        code = "copy_failed",
+                        message = reason,
+                        detail = err.javaClass.name,
+                        fileName = displayName,
+                        stage = RustifyErrorDetail.STAGE_COPY,
+                    ),
                 )
                 return@launch
             }
 
-            val result = withContext(defaultDispatcher) { analyzer.analyze(path) }
-            when (result) {
-                is AnalyzeResult.Success -> {
-                    cacheReport(context, result.report.rawJson)
-                    _uiState.value = RustifyUiState.Result(result.report)
+            val cacheSize = runCatching { File(path).length() }.getOrDefault(0L)
+            try {
+                val result = withContext(defaultDispatcher) { analyzer.analyze(path) }
+                when (result) {
+                    is AnalyzeResult.Success -> {
+                        cacheReport(context, result.report.rawJson)
+                        _uiState.value = RustifyUiState.Result(result.report)
+                    }
+                    is AnalyzeResult.Error -> {
+                        _uiState.value = RustifyUiState.Error(
+                            code = result.code,
+                            message = result.message,
+                            detailJson = RustifyErrorDetail.build(
+                                code = result.code,
+                                message = result.message,
+                                detail = result.detail,
+                                location = result.location,
+                                context = result.context,
+                                fileName = displayName,
+                                fileSizeBytes = cacheSize,
+                                cachePath = path,
+                                stage = RustifyErrorDetail.STAGE_ANALYZE,
+                            ),
+                        )
+                    }
                 }
-                is AnalyzeResult.Error -> {
-                    _uiState.value = RustifyUiState.Error(result.code, result.message)
-                }
+            } finally {
+                // Cache internal hanya tempat lewat: jangan menumpuk APK.
+                ApkPicker.deleteCached(path)
             }
         }
     }
