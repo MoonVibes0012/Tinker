@@ -636,6 +636,7 @@ fn has_zip_magic(path: &str) -> bool {
 }
 
 /// Gagal membaca entry dex dengan batas ukuran.
+#[derive(Debug)]
 enum BoundedReadError {
     Io(std::io::Error),
     TooLarge(u64),
@@ -955,6 +956,84 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&analyze_apk("   ")).expect("JSON error valid");
         assert_eq!(value["error"]["code"], "empty_path");
+    }
+
+    fn analyze_bytes(tag: &str, bytes: &[u8]) -> serde_json::Value {
+        let dir = temp_dir(tag);
+        let apk = dir.join("case.apk");
+        write_zip(&apk, &[("classes.dex", bytes)]);
+        let value: serde_json::Value =
+            serde_json::from_str(&analyze_apk(apk.to_str().expect("utf8 path")))
+                .expect("analyzer selalu mengembalikan JSON valid");
+        fs::remove_dir_all(&dir).ok();
+        value
+    }
+
+    #[test]
+    fn truncated_dex_returns_dex_parse_error_not_panic() {
+        let mut bytes = realistic_dex_fixture();
+        bytes.truncate(0x40);
+        let value = analyze_bytes("truncdex", &bytes);
+
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "dex_parse_error");
+    }
+
+    #[test]
+    fn out_of_range_table_offset_returns_dex_parse_error() {
+        let mut bytes = realistic_dex_fixture();
+        put32(&mut bytes, 0x44, 0xffff_0000); // string_ids_off di luar buffer
+        let value = analyze_bytes("badoff", &bytes);
+
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "dex_parse_error");
+        assert!(value["error"]["detail"]
+            .as_str()
+            .is_some_and(|d| d.contains("string_ids")));
+    }
+
+    #[test]
+    fn table_count_exceeding_buffer_returns_dex_parse_error() {
+        let mut bytes = realistic_dex_fixture();
+        put32(&mut bytes, 0x60, 1_000_000); // method_ids_size raksasa
+        let value = analyze_bytes("badcount", &bytes);
+
+        assert_eq!(value["error"]["code"], "dex_parse_error");
+        assert!(value["error"]["detail"]
+            .as_str()
+            .is_some_and(|d| d.contains("method_ids")));
+    }
+
+    #[test]
+    fn garbage_string_offset_is_tolerated_without_panic() {
+        let mut bytes = realistic_dex_fixture();
+        put32(&mut bytes, 0x70, 0xffff_ff00); // string_ids[0] menunjuk jauh di luar
+        let value = analyze_bytes("badstr", &bytes);
+
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["class_count"], 1);
+    }
+
+    #[test]
+    fn read_bounded_rejects_declared_size_over_cap() {
+        let data = [0u8; 16];
+        let err = read_bounded(&data[..], 64, 32).expect_err("harus error");
+        assert!(matches!(err, BoundedReadError::TooLarge(64)));
+    }
+
+    #[test]
+    fn read_bounded_rejects_lying_declared_size() {
+        // Header ZIP bilang 8 byte, isi sebenarnya 64 → tetap ditolak.
+        let data = [0u8; 64];
+        let err = read_bounded(&data[..], 8, 32).expect_err("harus error");
+        assert!(matches!(err, BoundedReadError::TooLarge(_)));
+    }
+
+    #[test]
+    fn read_bounded_accepts_within_cap() {
+        let data = [7u8; 32];
+        let out = read_bounded(&data[..], 32, 32).expect("masuk batas");
+        assert_eq!(out.len(), 32);
     }
 
     #[test]
