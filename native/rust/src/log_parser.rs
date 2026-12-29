@@ -1213,6 +1213,55 @@ pub fn log_stats() -> String {
     )
 }
 
+// ── Benchmark impor: Rust vs parser naive Kotlin ───────────────────────────
+
+#[derive(Serialize)]
+struct BenchmarkEnvelope {
+    ok: bool,
+    /// Waktu Rust: buka + baca berkas + parse threadtime byte-level + isi ring.
+    rust_ms: f64,
+    /// Waktu parser naive Kotlin di sisi JVM (diukur Kotlin dengan System.nanoTime).
+    kotlin_ms: f64,
+    lines: u64,
+    file_bytes: u64,
+    file_name: String,
+    malformed: u64,
+    /// "rust" | "kotlin" | "tie" — apa adanya, tanpa pembulatan hadiah.
+    winner: &'static str,
+    note: &'static str,
+}
+
+/// Benchmark berkas dump yang sama: Rust parse (`parse_ms`) vs baseline
+/// Kotlin naive yang diukur pemanggil (`kotlin_ms`). Tidak menyentuh buffer
+/// utama. Jujur: untuk berkas sangat kecil, overhead JNI bisa membuat Kotlin
+/// tampak lebih cepat — angka dilaporkan sebagaimana adanya.
+pub fn log_benchmark_import(path: &str, kotlin_ms: i64) -> String {
+    let parsed = match parse_dump_file(path, MAX_IMPORT_BYTES) {
+        Ok(p) => p,
+        Err(err) => return error_json(&err),
+    };
+    let kotlin = if kotlin_ms < 0 { 0.0 } else { kotlin_ms as f64 };
+    let winner = if parsed.parse_ms < kotlin {
+        "rust"
+    } else if kotlin < parsed.parse_ms {
+        "kotlin"
+    } else {
+        "tie"
+    };
+    let envelope = BenchmarkEnvelope {
+        ok: true,
+        rust_ms: parsed.parse_ms,
+        kotlin_ms: kotlin,
+        lines: parsed.total_seen,
+        file_bytes: parsed.file_bytes,
+        file_name: parsed.file_name,
+        malformed: parsed.malformed,
+        winner,
+        note: "rust_ms = buka+baca+parse byte-level+isi ring (Instant); kotlin_ms = baseline naive Kotlin (nanoTime, readText+split). Satu run, tanpa pemanasan.",
+    };
+    to_json(&envelope, "logBenchmarkImport")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1558,4 +1607,39 @@ mod tests {
         let out = log_start_external(-5);
         assert!(out.contains("invalid_pid"));
     }
+    #[test]
+    fn benchmark_smoke_with_fixture() {
+        let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sample_logcat.txt");
+        let out = log_benchmark_import(fixture, 5);
+        assert!(out.contains("\"ok\":true"), "benchmark gagal: {out}");
+        assert!(out.contains("\"rust_ms\":"));
+        assert!(out.contains("\"kotlin_ms\":5.0"));
+        assert!(out.contains("\"winner\":"));
+        // fixture 409 baris (9 di antaranya raw: 5 "beginning of main" + 4 garbage)
+        assert!(out.contains("\"lines\":409"), "lines: {out}");
+        assert!(out.contains("\"malformed\":9"), "malformed: {out}");
+    }
+
+    #[test]
+    fn benchmark_missing_file_is_clean_error() {
+        let out = log_benchmark_import("/tidak/ada/dump.txt", 1);
+        assert!(out.contains("\"ok\":false"));
+        assert!(out.contains("unreadable"));
+    }
+
+    #[test]
+    fn benchmark_does_not_touch_global_buffer() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        log_clear();
+        log_ingest("12-30 10:00:00.001 100 1 I T : halo\n");
+        let before = log_stats();
+        let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sample_logcat.txt");
+        let bench = log_benchmark_import(fixture, 3);
+        assert!(bench.contains("\"ok\":true"));
+        let after = log_stats();
+        assert_eq!(before, after);
+        log_clear();
+        log_set_filter(0, -1, "");
+    }
+
 }

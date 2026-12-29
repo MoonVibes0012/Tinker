@@ -191,3 +191,22 @@ pub extern "system" fn Java_com_tinker_app_TinkerNative_logStats(
 ) -> jstring {
     guarded(&mut env, "logStats", crate::log_parser::log_stats)
 }
+
+/// `TinkerNative.logBenchmarkImport(path: String, kotlinMs: Long): String`
+/// — bandingkan parse Rust vs baseline naive Kotlin untuk berkas yang sama.
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_logBenchmarkImport(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    kotlin_ms: jlong,
+) -> jstring {
+    let context = "logBenchmarkImport";
+    let path = match string_arg(&mut env, &path, context) {
+        Ok(text) => text,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    guarded(&mut env, context, || {
+        crate::log_parser::log_benchmark_import(&path, kotlin_ms)
+    })
+}
