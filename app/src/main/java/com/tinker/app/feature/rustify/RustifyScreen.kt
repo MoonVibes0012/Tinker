@@ -2,6 +2,10 @@ package com.tinker.app.feature.rustify
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,6 +43,7 @@ import com.tinker.app.domain.model.ApkReport
 import com.tinker.app.domain.model.HotCandidate
 import com.tinker.app.domain.model.PortabilityEntry
 import com.tinker.app.core.ui.primitives.TButton
+import com.tinker.app.core.ui.primitives.TButtonVariant
 import com.tinker.app.core.ui.primitives.TCard
 import com.tinker.app.core.ui.primitives.TChip
 import com.tinker.app.core.ui.theme.Spacing
@@ -120,6 +125,7 @@ fun RustifyScreen(
             is RustifyUiState.Error -> ErrorContent(
                 code = current.code,
                 message = current.message,
+                detailJson = current.detailJson,
                 onRetry = {
                     exportMessage = null
                     pickApkLauncher.launch(arrayOf(ApkPicker.MIME_APK))
@@ -186,12 +192,25 @@ private fun LoadingContent() {
 }
 
 @Composable
-private fun ErrorContent(code: String, message: String, onRetry: () -> Unit) {
+private fun ErrorContent(
+    code: String,
+    message: String,
+    detailJson: String?,
+    onRetry: () -> Unit,
+) {
+    val context = LocalContext.current
+    var showDetail by remember(code, detailJson) { mutableStateOf(false) }
+    var copied by remember(code, detailJson) { mutableStateOf(false) }
     val title = when (code) {
         "not_apk" -> "Bukan APK valid"
         "no_dex" -> "Tidak ada DEX"
         "unreadable" -> "Tidak bisa baca file"
         "empty_path" -> "Path kosong"
+        "copy_failed" -> "Gagal menyalin berkas"
+        "invalid_archive" -> "Arsip APK rusak"
+        "dex_parse_error" -> "DEX tidak bisa dibaca"
+        "dex_too_large" -> "DEX terlalu besar"
+        "panic" -> "Analisis gagal di native"
         else -> "Analisis gagal"
     }
     TCard(modifier = Modifier.fillMaxWidth()) {
@@ -206,6 +225,42 @@ private fun ErrorContent(code: String, message: String, onRetry: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
+        if (!detailJson.isNullOrBlank()) {
+            Spacer(Modifier.height(Spacing.xs))
+            Text(
+                text = "Kode: $code",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(Spacing.sm))
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                TButton(
+                    text = if (showDetail) "Sembunyikan detail" else "Lihat detail",
+                    onClick = { showDetail = !showDetail },
+                    variant = TButtonVariant.Ghost,
+                    modifier = Modifier.weight(1f),
+                )
+                TButton(
+                    text = if (copied) "Tersalin" else "Salin detail",
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("tinker-rustify-error", detailJson))
+                        copied = true
+                        Toast.makeText(context, "Detail error disalin ke clipboard", Toast.LENGTH_SHORT).show()
+                    },
+                    variant = TButtonVariant.Ghost,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (showDetail) {
+                Spacer(Modifier.height(Spacing.sm))
+                Text(
+                    text = detailJson,
+                    style = TinkerMonoStyle,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
         Spacer(Modifier.height(Spacing.md))
         TButton(text = "Coba lagi", onClick = onRetry, modifier = Modifier.fillMaxWidth())
     }
