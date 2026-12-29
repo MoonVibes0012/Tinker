@@ -1235,12 +1235,16 @@ struct BenchmarkEnvelope {
 /// Kotlin naive yang diukur pemanggil (`kotlin_ms`). Tidak menyentuh buffer
 /// utama. Jujur: untuk berkas sangat kecil, overhead JNI bisa membuat Kotlin
 /// tampak lebih cepat — angka dilaporkan sebagaimana adanya.
-pub fn log_benchmark_import(path: &str, kotlin_ms: i64) -> String {
+pub fn log_benchmark_import(path: &str, kotlin_ms: f64) -> String {
     let parsed = match parse_dump_file(path, MAX_IMPORT_BYTES) {
         Ok(p) => p,
         Err(err) => return error_json(&err),
     };
-    let kotlin = if kotlin_ms < 0 { 0.0 } else { kotlin_ms as f64 };
+    let kotlin = if kotlin_ms.is_finite() && kotlin_ms > 0.0 {
+        kotlin_ms
+    } else {
+        0.0
+    };
     let winner = if parsed.parse_ms < kotlin {
         "rust"
     } else if kotlin < parsed.parse_ms {
@@ -1610,7 +1614,7 @@ mod tests {
     #[test]
     fn benchmark_smoke_with_fixture() {
         let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sample_logcat.txt");
-        let out = log_benchmark_import(fixture, 5);
+        let out = log_benchmark_import(fixture, 5.0);
         assert!(out.contains("\"ok\":true"), "benchmark gagal: {out}");
         assert!(out.contains("\"rust_ms\":"));
         assert!(out.contains("\"kotlin_ms\":5.0"));
@@ -1622,7 +1626,7 @@ mod tests {
 
     #[test]
     fn benchmark_missing_file_is_clean_error() {
-        let out = log_benchmark_import("/tidak/ada/dump.txt", 1);
+        let out = log_benchmark_import("/tidak/ada/dump.txt", 1.0);
         assert!(out.contains("\"ok\":false"));
         assert!(out.contains("unreadable"));
     }
@@ -1634,7 +1638,7 @@ mod tests {
         log_ingest("12-30 10:00:00.001 100 1 I T : halo\n");
         let before = log_stats();
         let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sample_logcat.txt");
-        let bench = log_benchmark_import(fixture, 3);
+        let bench = log_benchmark_import(fixture, 3.0);
         assert!(bench.contains("\"ok\":true"));
         let after = log_stats();
         assert_eq!(before, after);

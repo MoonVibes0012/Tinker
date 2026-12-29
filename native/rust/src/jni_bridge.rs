@@ -60,7 +60,7 @@ pub extern "system" fn Java_com_tinker_app_TinkerNative_analyzeApk(
 // `guarded`: `catch_unwind` menangkap panic (hook global Rev B.1 menyimpan
 // payload + lokasi) → JSON error `code=panic`, tidak pernah menyeberang ke JVM.
 
-use jni::sys::{jint, jlong};
+use jni::sys::{jdouble, jint, jlong};
 
 fn guarded<F>(env: &mut JNIEnv, context: &str, f: F) -> jstring
 where
@@ -199,7 +199,7 @@ pub extern "system" fn Java_com_tinker_app_TinkerNative_logBenchmarkImport(
     mut env: JNIEnv,
     _class: JClass,
     path: JString,
-    kotlin_ms: jlong,
+    kotlin_ms: jdouble,
 ) -> jstring {
     let context = "logBenchmarkImport";
     let path = match string_arg(&mut env, &path, context) {

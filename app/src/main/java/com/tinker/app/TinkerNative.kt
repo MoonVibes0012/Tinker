@@ -47,5 +47,5 @@ object TinkerNative {
     external fun logStats(): String
 
     /** Benchmark parse dump: Rust vs parser naive Kotlin (kotlinMs diukur Kotlin). */
-    external fun logBenchmarkImport(path: String, kotlinMs: Long): String
+    external fun logBenchmarkImport(path: String, kotlinMs: Double): String
 }
