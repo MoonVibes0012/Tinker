@@ -53,3 +53,141 @@ pub extern "system" fn Java_com_tinker_app_TinkerNative_analyzeApk(
         .unwrap_or_else(|_| crate::apk_analyzer::panic_error_json_with(&context));
     emit_json(&mut env, json)
 }
+
+// ── FastLog (rev C) ────────────────────────────────────────────────────────
+//
+// Semua entry point mengembalikan String JSON. Badan dipanggil lewat
+// `guarded`: `catch_unwind` menangkap panic (hook global Rev B.1 menyimpan
+// payload + lokasi) → JSON error `code=panic`, tidak pernah menyeberang ke JVM.
+
+use jni::sys::{jint, jlong};
+
+fn guarded<F>(env: &mut JNIEnv, context: &str, f: F) -> jstring
+where
+    F: FnOnce() -> String,
+{
+    crate::install_panic_hook();
+    let json = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| crate::log_parser::panic_error_json_with(context));
+    emit_json(env, json)
+}
+
+fn string_arg(env: &mut JNIEnv, value: &JString, context: &str) -> Result<String, String> {
+    env.get_string(value)
+        .map(String::from)
+        .map_err(|err| {
+            crate::log_parser::panic_error_json_with(&format!("{context}: get_string JNI: {err}"))
+        })
+}
+
+/// `TinkerNative.logStartOwn(): String`
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_logStartOwn(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    guarded(&mut env, "logStartOwn", crate::log_parser::log_start_own)
+}
+
+/// `TinkerNative.logStartExternal(pid: Int): String`
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_logStartExternal(
+    mut env: JNIEnv,
+    _class: JClass,
+    pid: jint,
+) -> jstring {
+    let context = format!("logStartExternal: pid={pid}");
+    guarded(&mut env, &context, || {
+        crate::log_parser::log_start_external(i64::from(pid))
+    })
+}
+
+/// `TinkerNative.logStop(): String`
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_logStop(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    guarded(&mut env, "logStop", crate::log_parser::log_stop)
+}
+
+/// `TinkerNative.logIngest(chunk: String): String` — baris stdout logcat.
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_logIngest(
+    mut env: JNIEnv,
+    _class: JClass,
+    chunk: JString,
+) -> jstring {
+    let context = "logIngest";
+    let text = match string_arg(&mut env, &chunk, context) {
+        Ok(text) => text,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    guarded(&mut env, context, || crate::log_parser::log_ingest(&text))
+}
+
+/// `TinkerNative.logImport(path: String): String` — dump `.txt` di cache.
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_logImport(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let context = "logImport";
+    let path = match string_arg(&mut env, &path, context) {
+        Ok(text) => text,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    guarded(&mut env, context, || crate::log_parser::log_import(&path))
+}
+
+/// `TinkerNative.logPollBatch(sinceSeq: Long, maxLines: Int): String`
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_logPollBatch(
+    mut env: JNIEnv,
+    _class: JClass,
+    since_seq: jlong,
+    max_lines: jint,
+) -> jstring {
+    let context = format!("logPollBatch: since={since_seq}, max={max_lines}");
+    guarded(&mut env, &context, || {
+        crate::log_parser::log_poll_batch(since_seq, i64::from(max_lines))
+    })
+}
+
+/// `TinkerNative.logSetFilter(levelsMask: Int, pid: Int, query: String): String`
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_logSetFilter(
+    mut env: JNIEnv,
+    _class: JClass,
+    levels_mask: jint,
+    pid: jint,
+    query: JString,
+) -> jstring {
+    let context = "logSetFilter";
+    let query = match string_arg(&mut env, &query, context) {
+        Ok(text) => text,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    guarded(&mut env, context, || {
+        crate::log_parser::log_set_filter(i64::from(levels_mask), i64::from(pid), &query)
+    })
+}
+
+/// `TinkerNative.logClear(): String`
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_logClear(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    guarded(&mut env, "logClear", crate::log_parser::log_clear)
+}
+
+/// `TinkerNative.logStats(): String`
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_logStats(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    guarded(&mut env, "logStats", crate::log_parser::log_stats)
+}
