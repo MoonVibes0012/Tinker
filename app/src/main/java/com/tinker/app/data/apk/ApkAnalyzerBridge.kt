@@ -1,0 +1,109 @@
+package com.tinker.app.data.apk
+
+import com.tinker.app.TinkerNative
+import com.tinker.app.domain.model.ApkReport
+import com.tinker.app.domain.model.DexInfo
+import com.tinker.app.domain.model.HotCandidate
+import com.tinker.app.domain.model.PortabilityEntry
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Hasil analisis APK — sukses berisi [ApkReport], gagal berisi kode + pesan. */
+sealed interface AnalyzeResult {
+    data class Success(val report: ApkReport) : AnalyzeResult
+    data class Error(val code: String, val message: String) : AnalyzeResult
+}
+
+/**
+ * JNI wrapper Kotlin untuk [TinkerNative.analyzeApk].
+ *
+ * Native selalu mengembalikan JSON string; kelas ini memetakan:
+ * - `{"ok":true,...}` → [AnalyzeResult.Success]
+ * - `{"ok":false,"error":{code,message}}` → [AnalyzeResult.Error]
+ *
+ * Error tidak ditelan: kode (`not_apk` / `no_dex` / `unreadable` / `panic`)
+ * diteruskan ke UI agar pesannya jelas.
+ */
+object ApkAnalyzerBridge {
+
+    /** Panggil native dengan path absolut berkas APK di cache internal. */
+    fun analyze(absolutePath: String): AnalyzeResult =
+        runCatching { parse(TinkerNative.analyzeApk(absolutePath)) }
+            .getOrElse {
+                AnalyzeResult.Error(
+                    code = "panic",
+                    message = "Hasil native tidak valid: ${it.message ?: "unknown error"}",
+                )
+            }
+
+    internal fun parse(raw: String): AnalyzeResult {
+        val root = JSONObject(raw)
+        if (!root.optBoolean("ok", false)) {
+            val err = root.optJSONObject("error")
+            return AnalyzeResult.Error(
+                code = err?.optString("code").orEmpty().ifEmpty { "unknown" },
+                message = err?.optString("message").orEmpty().ifEmpty { "Analisis gagal." },
+            )
+        }
+
+        val dexes = jsonArray(root.optJSONArray("dexes")).map { o ->
+            DexInfo(
+                name = o.optString("name"),
+                version = o.optString("version"),
+                headerSize = o.optInt("header_size"),
+                fileSize = o.optInt("file_size"),
+                stringIds = o.optInt("string_ids"),
+                typeIds = o.optInt("type_ids"),
+                protoIds = o.optInt("proto_ids"),
+                fieldIds = o.optInt("field_ids"),
+                methodIds = o.optInt("method_ids"),
+                classDefs = o.optInt("class_defs"),
+            )
+        }
+        val candidates = jsonArray(root.optJSONArray("candidates")).map { o ->
+            HotCandidate(
+                className = o.optString("class_name"),
+                methodName = o.optString("method_name"),
+                score = o.optInt("score"),
+                reason = o.optString("reason"),
+            )
+        }
+        val portability = jsonArray(root.optJSONArray("portability")).map { o ->
+            PortabilityEntry(
+                className = o.optString("class_name"),
+                score = o.optInt("score"),
+                note = o.optString("note"),
+            )
+        }
+        val nativeLibs = buildList {
+            val arr = root.optJSONArray("native_libs") ?: return@buildList
+            for (i in 0 until arr.length()) add(arr.optString(i))
+        }
+
+        return AnalyzeResult.Success(
+            ApkReport(
+                fileName = root.optString("file_name"),
+                fileSizeBytes = root.optLong("file_size_bytes"),
+                dexCount = root.optInt("dex_count"),
+                dexSizeBytes = root.optLong("dex_total_size_bytes"),
+                dexes = dexes,
+                nativeLibCount = root.optInt("native_lib_count"),
+                nativeTotalBytes = root.optLong("native_total_size_bytes"),
+                nativeLibs = nativeLibs,
+                classCount = root.optInt("class_count"),
+                candidates = candidates,
+                portability = portability,
+                rawJson = raw,
+            ),
+        )
+    }
+
+    private fun jsonArray(array: JSONArray?): List<JSONObject> {
+        val arr = array ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let(::add)
+            }
+        }
+    }
+}
