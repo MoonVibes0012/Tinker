@@ -1,0 +1,29 @@
+# Android / Gradle
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Rust
+native/rust/target/
+**/*.rs.bk
+
+# Native libs are built by CI from native/rust — jangan di-commit
+app/src/main/jniLibs/
+
+# Secrets
+.env
+.env.*
+*.token
+*_token*
+gh_token
+secrets.*
+
+# OS
+.DS_Store
+Thumbs.db
