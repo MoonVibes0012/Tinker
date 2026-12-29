@@ -65,7 +65,7 @@ class FastLogUiStateTest {
         // Simulasi logika toggle dari ViewModel tanpa Android.
         fun toggle(cur: Int, bit: Int): Int {
             var next = if (cur == 0xFF) 0xFF and bit.inv() else if ((cur and bit) != 0) cur and bit.inv() else cur or bit
-            if ((next and 0x7F) == 0) next = 0xFF
+            if ((next and 0x1E) == 0) next = 0xFF
             return next
         }
         val withoutD = toggle(0xFF, 2)
@@ -73,7 +73,7 @@ class FastLogUiStateTest {
         assertEquals(0xFF, toggle(withoutD, 2))
         // Semua level utama dicabut → kembali ALL (bukan 0 yang berarti semua di Rust).
         var mask = 0xFF
-        for (bit in listOf(2, 4, 8, 16, 32, 64)) mask = toggle(mask, bit)
+        for (bit in listOf(2, 4, 8, 16)) mask = toggle(mask, bit)
         assertEquals(0xFF, mask)
     }
 }
