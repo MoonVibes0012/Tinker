@@ -58,6 +58,25 @@ Setelah tiap push, lapor 1–2 kalimat: `Pushed [scope] message — CI: X`.
 - Jangan hardcode warna/dp di layar — pakai token `TinkerTheme` (`colorScheme`, `Spacing`, `Radius`).
 - Jangan tambah library tanpa alasan — jaga APK ramping.
 
+## Catatan implementasi rev B (Rustify T1)
+
+- JNI untuk Kotlin `object` adalah **static method** (`JClass`), bukan `JObject`.
+- Pemanggilan native dibungkus `catch_unwind`; panic → JSON
+  `{"ok":false,"error":{"code","message"}}` — UI tidak pernah crash.
+- Gate lokal:
+  - `cd native/rust && cargo test` lalu `cargo clippy --all-targets -- -D warnings`
+  - `cargo ndk -t arm64-v8a build --release` (NDK `27.2.12479018`)
+  - `JAVA_HOME=~/tools/jdk`; di jaringan dengan proxy TLS, tambahkan
+    `-Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts` ke `JAVA_TOOL_OPTIONS`
+    supaya Gradle tidak gagal PKIX.
+- Token disimpan `~/.config/tinker/gh_token` (chmod 600); remote memakai
+  credential helper yang membaca file itu — URL remote tidak mengandung token.
+- Remote: `origin` = fork `prehutao1-wq/Tinker` (push); `upstream` =
+  `MoonVibes0012/Tinker` (pull/PR). CI PR pada kontributor pertama menunggu
+  approval maintainer; gate lokal tetap wajib hijau sebelum push.
+- Error UI memakai kode machine-readable (`not_apk`, `no_dex`, `unreadable`,
+  `empty_path`, `panic`) + pesan user-readable; tidak ada `catch {}` kosong.
+
 ## Dokumen pendamping
 
 - `KNOWLEDGE_GRAPH.md` — peta komponen, edge, ADR, dan batas (snapshot 29 Des 2026).
