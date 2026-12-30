@@ -1612,6 +1612,33 @@ mod tests {
         assert!(out.contains("invalid_pid"));
     }
     #[test]
+    fn tinker_log_formatted_lines_roundtrip_ingest_to_poll() {
+        // Format persis keluaran `TinkerLog.format` (Kotlin, rev D):
+        // `MM-DD HH:MM:SS.mmm  PID  TID L TAG: message`
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        log_start_own();
+        let ingested = log_ingest(
+            "12-30 10:22:37.450 11860 11860 I Tinker: TinkerApp onCreate\n\
+             12-30 10:22:37.451 11860 11860 W FastLog: External: READ_LOGS belum di-grant",
+        );
+        assert!(ingested.contains("\"ingested\":2"), "ingest: {ingested}");
+        assert!(ingested.contains("\"source\":\"own\""));
+
+        let polled = log_poll_batch(0, 10);
+        assert!(polled.contains("\"tag\":\"Tinker\""), "poll: {polled}");
+        assert!(polled.contains("\"level\":\"I\""));
+        assert!(polled.contains("\"message\":\"TinkerApp onCreate\""));
+        assert!(polled.contains("\"tag\":\"FastLog\""));
+        assert!(polled.contains("\"level\":\"W\""));
+        // Tidak ada baris yang jatuh ke raw fallback.
+        assert!(!polled.contains("\"raw\""), "tidak boleh ada raw: {polled}");
+        assert!(polled.contains("\"malformed\":0"));
+
+        log_clear();
+        log_set_filter(0, -1, "");
+    }
+
+    #[test]
     fn benchmark_smoke_with_fixture() {
         let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sample_logcat.txt");
         let out = log_benchmark_import(fixture, 5.0);

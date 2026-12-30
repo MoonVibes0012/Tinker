@@ -10,11 +10,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.tinker.app.core.log.TinkerLog
 import com.tinker.app.core.ui.theme.Motion
 import com.tinker.app.core.ui.theme.TinkerTheme
 import com.tinker.app.feature.fastlog.FastLogScreen
@@ -29,17 +31,27 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        TinkerLog.i("Lifecycle", "MainActivity onCreate")
         setContent {
             TinkerTheme {
                 TinkerNav()
             }
         }
     }
+
+    override fun onDestroy() {
+        TinkerLog.i("Lifecycle", "MainActivity onDestroy")
+        super.onDestroy()
+    }
 }
 
 @Composable
 fun TinkerNav() {
     var screen by rememberSaveable { mutableStateOf(TinkerScreen.Home) }
+
+    LaunchedEffect(screen) {
+        TinkerLog.i("Nav", "layar → ${screen.name}")
+    }
 
     BackHandler(enabled = screen != TinkerScreen.Home) {
         screen = TinkerScreen.Home

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.tinker.app.core.log.TinkerLog
 import com.tinker.app.data.apk.AnalyzeResult
 import com.tinker.app.data.apk.ApkAnalyzerBridge
 import com.tinker.app.data.apk.ApkPicker
@@ -39,11 +40,13 @@ class RustifyViewModel(
         _uiState.value = RustifyUiState.Loading
         viewModelScope.launch {
             val displayName = ApkPicker.displayName(context, uri)
+            TinkerLog.i("Rustify", "Pilih APK: ${displayName ?: "apk"}")
             val copied = ApkPicker.copyToInternalCache(context, uri)
             val path = copied.getOrElse { err ->
                 // copy_failed: SecurityException / IOException / ukuran 0 —
                 // bukan panic, dan cache tidak boleh menyisakan file setengah jadi.
                 val reason = err.message ?: err.javaClass.simpleName
+                TinkerLog.e("Rustify", "Gagal salin APK: $reason")
                 _uiState.value = RustifyUiState.Error(
                     code = "copy_failed",
                     message = "Tidak bisa membaca atau menyalin berkas yang dipilih. Coba lagi.",
@@ -60,13 +63,26 @@ class RustifyViewModel(
 
             val cacheSize = runCatching { File(path).length() }.getOrDefault(0L)
             try {
+                TinkerLog.i("Rustify", "Mulai analisis: ${displayName ?: "apk"} (${cacheSize} B)")
+                val startedAt = System.nanoTime()
                 val result = withContext(defaultDispatcher) { analyzer.analyze(path) }
+                val durationMs = (System.nanoTime() - startedAt) / 1_000_000.0
                 when (result) {
                     is AnalyzeResult.Success -> {
+                        TinkerLog.i(
+                            "Rustify",
+                            "Analisis sukses: ${result.report.fileName} dex=${result.report.dexCount} " +
+                                "class=${result.report.classCount} dalam ${"%.1f".format(java.util.Locale.US, durationMs)} ms",
+                        )
                         cacheReport(context, result.report.rawJson)
                         _uiState.value = RustifyUiState.Result(result.report)
                     }
                     is AnalyzeResult.Error -> {
+                        TinkerLog.e(
+                            "Rustify",
+                            "Analisis gagal: ${result.code} — ${result.message} " +
+                                "(${"%.1f".format(java.util.Locale.US, durationMs)} ms)",
+                        )
                         _uiState.value = RustifyUiState.Error(
                             code = result.code,
                             message = result.message,

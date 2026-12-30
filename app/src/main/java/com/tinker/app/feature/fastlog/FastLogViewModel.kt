@@ -7,10 +7,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.tinker.app.core.log.TinkerLog
 import com.tinker.app.data.logcat.LogLevels
 import com.tinker.app.data.logcat.LogcatBridge
 import com.tinker.app.data.logcat.LogcatReader
 import com.tinker.app.data.logcat.LogcatResult
+import com.tinker.app.data.logcat.TinkerLogPump
 import com.tinker.app.domain.model.LogStats
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -63,6 +65,17 @@ class FastLogViewModel(
     private var activeProcess: java.lang.Process? = null
     private var stopping = false
 
+    /** Sesi Own aktif (logger internal → logIngest, tanpa proses logcat). */
+    private var ownSession = false
+
+    /** Batch baris TinkerLog → logIngest di thread latar (satu thread, daemon). */
+    private val ownPump = TinkerLogPump { chunk ->
+        val res = bridge.ingest(chunk)
+        if (res is LogcatResult.Error) {
+            viewModelScope.launch { abortOwn(res) }
+        }
+    }
+
     /** Naik tiap pindah mode / clear — hasil import lama yang telat dibuang. */
     private var epoch: Int = 0
 
@@ -80,6 +93,7 @@ class FastLogViewModel(
         _uiState.update { FastLogTransitions.selectMode(it, mode, ownPid) }
         // Buffer + filter Rust juga dikosongkan supaya tidak ada sisa mode lama.
         resetJob = viewModelScope.launch {
+            withContext(ioDispatcher) { ownPump.flushAndWait() }
             pollMutex.withLock { sinceSeq = 0 }
             withContext(defaultDispatcher) {
                 bridge.clear()
@@ -128,7 +142,7 @@ class FastLogViewModel(
         when (st.mode) {
             FastLogMode.Own -> viewModelScope.launch {
                 resetJob?.join()
-                startLive(ownPid, external = false)
+                startOwnInternal()
             }
 
             FastLogMode.External -> viewModelScope.launch {
@@ -145,6 +159,7 @@ class FastLogViewModel(
         val granted = withContext(ioDispatcher) { LogcatReader.probeReadLogs() }
         if (!granted) {
             _uiState.update { it.copy(readLogsGranted = false, notice = ExternalBanner.TEXT, error = null) }
+            TinkerLog.w("FastLog", "External: READ_LOGS belum di-grant — start dibatalkan sebelum validasi PID")
             return
         }
         val processes = if (_uiState.value.processes.isEmpty()) {
@@ -157,6 +172,7 @@ class FastLogViewModel(
         // 2) Baru validasi PID setelah izin ada.
         val pid = rawPid.trim().toIntOrNull()
         if (pid == null || pid <= 0) {
+            TinkerLog.w("FastLog", "External: PID tidak valid \"$rawPid\"")
             _uiState.update { st ->
                 st.copy(
                     error = FastLogError(
@@ -175,6 +191,70 @@ class FastLogViewModel(
             return
         }
         startLive(pid, external = true)
+    }
+
+    /**
+     * Own (rev D, Opsi 1): TIDAK menjalankan `logcat` sama sekali. Buffer Rust
+     * di-reset (source=own), riwayat [TinkerLog] di-ingest, lalu setiap event
+     * Tinker baru di-stream lewat [ownPump] → `logIngest` → poll 150 ms.
+     * Tanpa izin, tanpa `read: unexpected EOF!`.
+     */
+    private suspend fun startOwnInternal() {
+        if (_uiState.value.phase == FastLogPhase.Streaming) return
+        val started = withContext(defaultDispatcher) { bridge.startOwn() }
+        if (started is LogcatResult.Error) {
+            setError(started, stage = "start")
+            return
+        }
+        val stats = (started as LogcatResult.Success).data
+        pollMutex.withLock { sinceSeq = 0 }
+        _uiState.update { st ->
+            st.copy(
+                phase = FastLogPhase.Streaming,
+                entries = emptyList(),
+                hasOlder = false,
+                stats = stats,
+                error = null,
+                notice = null,
+                benchmark = null,
+                lastMs = null,
+                lastMsLabel = "poll",
+                subtitle = subtitleFor(FastLogMode.Own, stats),
+            )
+        }
+        ownSession = true
+        // attachSink atomik: riwayat + live tidak kehilangan baris di sela.
+        val history = TinkerLog.attachSink { line -> ownPump.submit(line) }
+        if (history.isNotEmpty()) {
+            withContext(defaultDispatcher) { bridge.ingest(history.joinToString("\n")) }
+        }
+        TinkerLog.i("FastLog", "Own: sesi log internal dimulai (pid ${stats.sourcePid ?: ownPid})")
+        startPollLoop()
+    }
+
+    private fun abortOwn(err: LogcatResult.Error) {
+        if (!ownSession) return
+        ownSession = false
+        TinkerLog.setSink(null)
+        pollJob?.cancel()
+        pollJob = null
+        setError(err, stage = "ingest", forcePhase = true)
+        viewModelScope.launch(defaultDispatcher) { bridge.stop() }
+    }
+
+    private suspend fun stopOwn() {
+        if (!ownSession) return
+        TinkerLog.i("FastLog", "Own: sesi dihentikan")
+        ownSession = false
+        TinkerLog.setSink(null)
+        pollJob?.cancel()
+        pollJob = null
+        withContext(ioDispatcher) { ownPump.flushAndWait() }
+        pollOnce(POLL_PAGE)
+        val res = withContext(defaultDispatcher) { bridge.stop() }
+        val stats = (res as? LogcatResult.Success)?.data
+        if (_uiState.value.phase != FastLogPhase.Streaming) return
+        _uiState.update { s -> s.copy(phase = FastLogPhase.Idle, stats = stats ?: s.stats) }
     }
 
     private suspend fun startLive(pid: Int, external: Boolean) {
@@ -217,6 +297,7 @@ class FastLogViewModel(
                 subtitle = subtitleFor(st.mode, stats),
             )
         }
+        TinkerLog.i("FastLog", "External: mulai stream PID $pid")
         streamJob = viewModelScope.launch(ioDispatcher) { runPump(process) }
         startPollLoop()
     }
@@ -302,8 +383,12 @@ class FastLogViewModel(
         }
     }
 
-    /** Tombol Stop: hentikan proses → pump flush sisa → finishLive. */
+    /** Tombol Stop: hentikan sesi Own (sink dilepas, pump di-flush) atau proses logcat. */
     fun stop() {
+        if (ownSession) {
+            viewModelScope.launch { stopOwn() }
+            return
+        }
         val process = activeProcess ?: return
         stopping = true
         pollJob?.cancel()
@@ -369,6 +454,7 @@ class FastLogViewModel(
         }
 
         if (err != null) {
+            TinkerLog.e("FastLog", "proses logcat berhenti: code=${err.code} exit=$exit")
             // Error terstruktur → kartu error; daftar log tidak pernah diisi
             // baris stderr/"logcat berhenti".
             val readLogsMissing = err.code == LogcatProcessErrors.CODE_READ_LOGS_REQUIRED
@@ -429,10 +515,12 @@ class FastLogViewModel(
         }
         importJob = viewModelScope.launch {
             val displayName = LogcatReader.displayName(context, uri)
+            TinkerLog.i("FastLog", "Import: mulai ${displayName ?: "dump.txt"}")
             val copied = LogcatReader.copyToInternalCache(context, uri)
             val path = copied.getOrElse { err ->
                 if (token != epoch) return@launch
                 val reason = err.message ?: err.javaClass.simpleName
+                TinkerLog.e("FastLog", "Import: gagal salin — $reason")
                 _uiState.update { st ->
                     st.copy(
                         busy = false,
@@ -477,6 +565,20 @@ class FastLogViewModel(
                         pollMutex.withLock { sinceSeq = outcome.stats.lastSeq }
                         val batch = (window as? LogcatResult.Success)?.data
                         if (token != epoch) return@launch
+                        val benchData = (bench as? LogcatResult.Success)?.data
+                        if (benchData != null) {
+                            TinkerLog.i(
+                                "FastLog",
+                                "Benchmark: rust=${"%.2f".format(java.util.Locale.US, benchData.rustMs)} ms " +
+                                    "kotlin=${"%.2f".format(java.util.Locale.US, benchData.kotlinMs)} ms " +
+                                    "winner=${benchData.winner} lines=${benchData.lines}",
+                            )
+                        }
+                        TinkerLog.i(
+                            "FastLog",
+                            "Import: sukses ${outcome.fileName} lines=${outcome.lines} malformed=${outcome.malformed} " +
+                                "parse=${"%.2f".format(java.util.Locale.US, outcome.parseMs)} ms",
+                        )
                         _uiState.update { st ->
                             st.copy(
                                 mode = FastLogMode.Import,
@@ -506,6 +608,7 @@ class FastLogViewModel(
     }
 
     private fun failImport(err: LogcatResult.Error, fileName: String?, size: Long, cachePath: String) {
+        TinkerLog.e("FastLog", "Import gagal: code=${err.code} file=${fileName ?: "-"} — ${err.message}")
         _uiState.update { st ->
             st.copy(
                 phase = FastLogPhase.Error,
@@ -575,7 +678,10 @@ class FastLogViewModel(
                     bridge.pollBatch(from, FastLogWindow.UI_LATEST)
                 }
                 when (res) {
-                    is LogcatResult.Error -> setError(res, stage = "filter")
+                    is LogcatResult.Error -> {
+                        TinkerLog.e("FastLog", "Filter gagal: ${res.code} — ${res.message}")
+                        setError(res, stage = "filter")
+                    }
                     is LogcatResult.Success -> {
                         val batch = res.data
                         sinceSeq = maxOf(batch.nextSeq, batch.entries.lastOrNull()?.seq ?: 0L)
@@ -621,6 +727,7 @@ class FastLogViewModel(
     /** Kosongkan buffer Rust + state UI (filter chips dipertahankan). */
     fun clear() {
         epoch++
+        TinkerLog.i("FastLog", "Clear buffer (mode ${_uiState.value.mode.tag})")
         cancelLiveSilently()
         importJob?.cancel()
         importJob = null
@@ -636,6 +743,7 @@ class FastLogViewModel(
             )
         }
         resetJob = viewModelScope.launch {
+            withContext(ioDispatcher) { ownPump.flushAndWait() }
             pollMutex.withLock { sinceSeq = 0 }
             val res = withContext(defaultDispatcher) { bridge.clear() }
             val stats = (res as? LogcatResult.Success)?.data ?: LogStats()
@@ -665,6 +773,10 @@ class FastLogViewModel(
     // ── Util ────────────────────────────────────────────────────────────────
 
     private fun cancelLiveSilently() {
+        if (ownSession) {
+            ownSession = false
+            TinkerLog.setSink(null)
+        }
         val process = activeProcess
         activeProcess = null
         stopping = false
