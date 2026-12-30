@@ -210,3 +210,38 @@ pub extern "system" fn Java_com_tinker_app_TinkerNative_logBenchmarkImport(
         crate::log_parser::log_benchmark_import(&path, kotlin_ms)
     })
 }
+
+// ── Rustify T2 (rev E) — Scaffold Generator ────────────────────────────────
+
+/// `TinkerNative.generateBlueprint(path: String, classesCsv: String): String`
+///
+/// `classesCsv` = descriptor class dipisah newline (bukan `;` — `;` adalah
+/// bagian descriptor). Return String JSON:
+/// sukses `{"ok":true,"zip_path":...,"files":[...],"classes_included":...}`,
+/// gagal `{"ok":false,"code","message","detail","location"}`.
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_generateBlueprint(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    classes_csv: JString,
+) -> jstring {
+    let context = "generateBlueprint";
+    let path = match string_arg(&mut env, &path, context) {
+        Ok(text) => text,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let csv = match string_arg(&mut env, &classes_csv, context) {
+        Ok(text) => text,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let body = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::scaffold_gen::generate_blueprint_json(&path, &csv)
+    }))
+    .unwrap_or_else(|_| {
+        crate::apk_analyzer::panic_error_json_with(&format!(
+            "generateBlueprint: {path}"
+        ))
+    });
+    emit_json(&mut env, body)
+}
