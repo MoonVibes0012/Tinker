@@ -58,6 +58,205 @@ Setelah tiap push, lapor 1–2 kalimat: `Pushed [scope] message — CI: X`.
 - Jangan hardcode warna/dp di layar — pakai token `TinkerTheme` (`colorScheme`, `Spacing`, `Radius`).
 - Jangan tambah library tanpa alasan — jaga APK ramping.
 
+## Catatan implementasi rev B (Rustify T1)
+
+- JNI untuk Kotlin `object` adalah **static method** (`JClass`), bukan `JObject`.
+- Pemanggilan native dibungkus `catch_unwind`; panic → JSON
+  `{"ok":false,"error":{"code","message"}}` — UI tidak pernah crash.
+- Gate lokal:
+  - `cd native/rust && cargo test` lalu `cargo clippy --all-targets -- -D warnings`
+  - `cargo ndk -t arm64-v8a build --release` (NDK `27.2.12479018`)
+  - `JAVA_HOME=~/tools/jdk`; di jaringan dengan proxy TLS, tambahkan
+    `-Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts` ke `JAVA_TOOL_OPTIONS`
+    supaya Gradle tidak gagal PKIX.
+- Token disimpan `~/.config/tinker/gh_token` (chmod 600); remote memakai
+  credential helper yang membaca file itu — URL remote tidak mengandung token.
+- Remote: `origin` = fork `prehutao1-wq/Tinker` (push); `upstream` =
+  `MoonVibes0012/Tinker` (pull/PR). CI PR pada kontributor pertama menunggu
+  approval maintainer; gate lokal tetap wajib hijau sebelum push.
+- Error UI memakai kode machine-readable (`not_apk`, `no_dex`, `unreadable`,
+  `empty_path`, `panic`) + pesan user-readable; tidak ada `catch {}` kosong.
+
+## Catatan hotfix rev B.1 (pelajaran)
+
+- Parser biner harus diuji terhadap **berkas nyata**, bukan hanya fixture
+  buatan sendiri: fixture rev B memakai offset header DEX yang sama-sama salah
+  sehingga bug lolos. Cek cepat: `analyze_apk` pada `app-debug.apk` harus
+  `ok=true` (12 dex, ~13k class, 3 native lib saat rev B.1).
+- Offset header DEX resmi: `file_size 0x20`, `header_size 0x24`,
+  `endian_tag 0x28`, `string_ids 0x38/0x3c`, `type_ids 0x40/0x44`,
+  `proto_ids 0x48/0x4c`, `field_ids 0x50/0x54`, `method_ids 0x58/0x5c`,
+  `class_defs 0x60/0x64`, `data 0x68/0x6c`.
+- Tabel `*_ids` = array yang **mulai di offset** `*_ids_off`; elemen ke-i ada
+  di `off + i * ukuran_entri`. Jangan pernah memperlakukan nilai elemen
+  pertama sebagai base.
+- Semua baca byte lewat helper checked (`u32_at`/`u16_at`), ukuran entry DEX
+  dibatasi (`read_bounded`, 128 MiB), dan panic hook global menyimpan
+  payload + lokasi untuk ditampilkan di kartu error (tanpa adb).
+
+
+## Catatan rev C (FastLog)
+
+- **CI fork hanya via `workflow_dispatch`**: push ke `main` fork tidak memicu
+  workflow (semua run rev B juga `event=workflow_dispatch`). Setelah push:
+  ```bash
+  curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+    -H "Accept: application/vnd.github+json" \
+    https://api.github.com/repos/prehutao1-wq/Tinker/actions/workflows/android.yml/dispatches \
+    -d '{"ref":"main"}'
+  ```
+  lalu pantau `actions/runs` sampai `unit-test`, `build-native`, `build-apk`
+  hijau. Jangan menunggu push memicu run — itu tidak akan terjadi di fork ini.
+- **Gate lokal di VM**: JDK 17 & Android SDK tidak preinstalled.
+  `sdkmanager` gagal karena env proxy kosong (`HTTP_PROXY=""`) — unduh zip
+  `platform-35_r02.zip`, `build-tools_r35_linux.zip` + `build-tools_r34_linux.zip`
+  langsung dari `dl.google.com/android/repository/…`, taruh di
+  `$ANDROID_HOME/{platforms,build-tools}`, dan tulis hash lisensi di
+  `$ANDROID_HOME/licenses/android-sdk-license`. Gradle butuh
+  `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts`
+  (PKIX) dan `local.properties` berisi `sdk.dir`.
+- **Kontrak JNI FastLog** (semua return String JSON, lihat `jni_bridge.rs`
+  `guarded`): `logStartOwn`, `logStartExternal(pid)`, `logStop`,
+  `logIngest(chunk)`, `logImport(path)`, `logPollBatch(sinceSeq, maxLines)`,
+  `logSetFilter(mask, pid, query)`, `logClear`, `logStats`,
+  `logBenchmarkImport(path, kotlinMs: Double)`.
+  - Dua tambahan dari daftar misi: `logIngest(chunk)` (jalur stream stdout →
+    parser Rust; proses `logcat` tetap dijalankan Kotlin `ProcessBuilder`) dan
+    argumen `kotlinMs` bertipe `jdouble` di `logBenchmarkImport` (presisi
+    sub-milidetik; `Long` memotong hasil baseline kecil jadi 0).
+- **Kontrak numerik**: `levels_mask = 0` berarti **semua** level (bukan
+  kosong). `pid <= 0` berarti tanpa filter pid. `seq` mulai dari 1 dan
+  monoton; `logPollBatch` mengembalikan `seq > sinceSeq` urut naik, `maxLines`
+  di-clamp 1..=5000.
+- **Ring buffer**: 100k baris **dan** budget 64 MiB (evict oldest) — tanpa
+  budget, 100k baris × 64 KiB bisa 6,4 GiB. Baris > 64 KiB dipotong + flag
+  `truncated`; pembaca impor streaming membatasi alokasi (`read_next_line`).
+- **Import**: `parse_dump_file` membaca streaming (BufReader 64 KiB), menolak
+  NUL di 8 KiB pertama (`not_text`), file 0 byte (`empty_file`), > 256 MiB
+  (`file_too_large`), path kosong (`empty_path`), dan tidak menyentuh buffer
+  lama kalau gagal. Buffer baru di-swap setelah parse sukses.
+- **UI window**: Rust 100k, state UI 5.000 baris terbaru (`FastLogWindow`),
+  "Muat lebih lama" menambah ≤5.000 per tap (maks 20k). `pollBatch` untuk
+  window memakai `sinceSeq = lastSeq - 5000`.
+- **Level toggle UI**: chip D/I/W/E mulai dari mask ALL; kalau semua chip
+  utama dicabut → kembali ALL (mask 0 akan berarti semua di Rust).
+- **Benchmark**: `rust_ms` diukur Rust (buka+baca+parse+ring), `kotlin_ms`
+  diukur Kotlin (`LogcatReader.measureNaiveKotlin`: readText + regex split +
+  bangun `LogEntry`). Hasil kecil jujur: Rust 2,32 ms vs Kotlin 2,88–3,72 ms
+  (409 baris); 100k baris: 80 ms vs 299–383 ms (VM 2 vCPU). Jangan membulatkan
+  "Rust selalu menang".
+- **READ_LOGS**: manifest memakai `tools:ignore="ProtectedPermissions"`;
+  deteksi = jalankan `logcat -d -v threadtime -t 1` (exit 0 + output non-kosong
+  + tanpa pesan penolakan). Gagal → banner + tombol Import Dump, tidak ada
+  proses logcat yang dijalankan.
+- **Warna level** adalah palet lokal `feature/fastlog/FastLogColors.kt`
+  (I = biru lembut `#4A7FB5`) — `core/ui/theme` tidak diubah.
+
+## Catatan rev D (FastLog fixes + Rustify T1 polish)
+
+- **Own = Opsi 1 (logger internal)**: `core/log/TinkerLog.kt` memformat baris
+  threadtime → ring 400 baris + sink; `data/logcat/TinkerLogPump.kt` mem-batch
+  (≤32 baris / 40 ms, `ScheduledExecutorService` 1 thread daemon) → `logIngest`.
+  Own **tidak pernah** menjalankan `logcat`. Jangan tambahkan `logcat` ke Own.
+- **Event TinkerLog**: lifecycle (TinkerApp/MainActivity), navigasi
+  (`TinkerNav` LaunchedEffect), Rustify (pilih APK, mulai, sukses/gagal +
+  durasi), FastLog (start/stop, import, benchmark, error, clear). Jangan log
+  isi log/teks user atau data sensitif.
+- **stderr ≠ log**: `LogcatReader.startLogcat` tidak lagi `redirectErrorStream`;
+  `pump()` membaca stderr ke `StderrBuffer` (≤8 KiB) dan diagnostik stdout ke
+  `onProcessMessage`; keduanya hanya untuk `LogcatProcessErrors.classify`.
+  Baris batas buffer (`--------- beginning of ...`) dilewati di live pump
+  (bukan di parser impor — fixture test menghitungnya sebagai malformed).
+- **Kode error proses**: `read_logs_required` (penanda izin, atau External
+  exit≠0 + `unexpected EOF`), `logcat_exit` (exit≠0 lain), `logcat_spawn_failed`
+  (spawn gagal). Judul kartu di `FastLogErrorTitles.title(code)`.
+- **Probe izin ketat**: `LogcatReader.hasThreadtimeLine()` — output
+  `--------- beginning of main` saja BUKAN granted (false positive rev C).
+- **Isolasi mode**: `FastLogTransitions.selectMode()` (murni) me-reset entries,
+  hasOlder, stats, error, notice, benchmark, lastMs, filter, subtitle;
+  ViewModel juga menghentikan sesi + `bridge.clear()` + `setFilter(ALL)` dan
+  memakai `epoch` untuk membuang hasil import yang telat. Footer memakai
+  `FastLogTransitions.footerSource(state)` → own/external/import/idle.
+- **External permission-first**: `startExternal` probe izin dulu → banner bila
+  belum grant (tanpa `invalid_pid`) → baru validasi PID. Tombol Mulai tidak
+  lagi di-disable karena izin. `parsePsOutput` membuang `ps`, `sh`, `logcat`,
+  `logcatd`.
+- **Import bersih**: `onDumpPicked` reset layar + `bridge.clear()` sebelum
+  `importDump`; gagal import tidak menyisakan log mode lain. "Muat lebih lama"
+  tetap `pollBatch(max(0, firstSeq-1-5000), 5000)` lalu `prependOlder` menyaring
+  `seq < firstSeq` (diuji 6000 baris → 1000 lama).
+- **Rustify rev D**: `FRAMEWORK_PREFIXES` (15 prefix) di `apk_analyzer.rs`;
+  portabilitas framework = skor 0 + `category=framework` + note
+  "framework/library — bukan kode app"; kandidat framework ditahan ≤30.
+  Tie-break: skor ↓ → non-framework dulu → jumlah method class ↓ → nama
+  method/nama lengkap ↑. JSON menambah `package`, `full_name`, `is_framework`
+  (+ `category` untuk portability); Kotlin fallback aman untuk JSON lama.
+- **Tes rev D**: `LogcatProcessErrorsTest`, `TinkerLogTest`, `TinkerLogPumpTest`,
+  `FastLogUiStateTest` (transisi/footer), `LogcatReaderTest` (filter ps,
+  hasThreadtimeLine), `LogcatBridgeTest` (envelope not_text/empty_file),
+  `ApkAnalyzerBridgeTest` (JSON rev D + backward-compat), Rust
+  `apk_analyzer::tests` (framework/tie-break/JSON) & `log_parser::tests`
+  (TinkerLog roundtrip, paging 6000 baris, import gagal tidak merusak buffer).
+
+
+## Catatan rev E (Rustify T2 — Scaffold Generator)
+
+- **Crate baru `scaffold_gen.rs`**: metadata class/method dari id-table DEX
+  yang SAMA dengan T1 (`dex.rs` + `apk_analyzer.rs` — parser tidak ditulis
+  ulang); generator blueprint ZIP (Rust crate `scaffold_native` + kotlin-shell
+  + docs + `blueprint_meta.json`). Stub saja — T3 transpile belum ada.
+- **Kontrak JNI T2**: `generateBlueprint(apkPath, classesCsv)` → JSON sukses
+  `{"ok":true,"zip_path","files",...}` / error
+  `{"ok":false,"code","message","detail","location"}` (envelope BEDA dari T1).
+  CSV = descriptor dipisah **newline** (bukan `;`). Semua dibungkus
+  `catch_unwind` + panic hook Rev B.1.
+- **Sanitasi wajib**: nama class → snake_case identifier; teks DEX untuk
+  komentar di-sanitasi (control char dihapus); anti path traversal di ZIP.
+- **Batas**: 50 class/generate, 64 MiB ZIP, 64 method/class; framework ditolak
+  dua lapis (UI disabled + Rust skip+warning); unknown class → warning, bila
+  semua unknown → error `unknown_class`.
+- **Kotlin**: `BlueprintBridge` (parse JSON T2), `BlueprintState`
+  (Idle/Generating/Ready/Error) terpisah dari `RustifyUiState`, selection
+  descriptor-keyed, reset saat ganti APK/layar, SAF export
+  `CreateDocument("application/zip")` + hapus cache zip setelah export. APK
+  cache TIDAK lagi dihapus setelah T1 — dipakai T2; dibersihkan saat APK baru
+  dipilih / reset.
+- **Tes rev E**: Rust `scaffold_gen::tests` (sanitasi, mapping tipe, resolve
+  proto) + `tests/scaffold_gen.rs` (fixture DEX ber-proto, struktur ZIP,
+  error path, cleanup, regresi T1); Kotlin `BlueprintBridgeTest`,
+  `RustifyViewModelTest` (toggle, batas 50, select-all, reset, error mapping).
+
+## Catatan hotfix rev E.1 (Rustify T2 — selection & reset)
+
+- **Root cause tombol "Scaffold Rust" mati**: `restoreCachedReport()` dijalankan
+  `LaunchedEffect(Unit)` setiap layar Rustify masuk komposisi (termasuk rotasi)
+  dan menimpa `_uiState` dengan `Result(report, cachedApkPath = null)`; laporan
+  cache juga dipulihkan tanpa APK. Syarat `cachedApkPath != null` tidak pernah
+  terpenuhi → checkbox tidak mengaktifkan tombol, dan notice "Pilih ulang APK"
+  hilang saat `selectedClasses.isNotEmpty()`.
+- **Aturan baru**: `cachedApkPath` hanya diisi lewat `onAnalysisSuccess`
+  (satu jalur dengan `Result`); `restoreCachedReport` hanya jalan bila
+  `shouldRestoreReport()` (state Idle, tanpa APK, tanpa pick berjalan) dan
+  `ApkPicker.findLatestCachedApk` menemukan `picked-*.apk` valid.
+- **Key seleksi kanonik**: `descriptor` DEX `L...;` ada di `candidates`,
+  `portability`, `app_classes` (Rust) → `selectionKey` di model Kotlin
+  (fallback `fullName` untuk JSON lama). UI tidak lagi menurunkan descriptor
+  sendiri. `scaffold_gen::normalize_to_descriptor` menerima descriptor tanpa
+  slash (`LLoader;`) agar class default-package tidak di-mangle.
+- **Tombol**: `canScaffold(selectedCount, cachedApkPath, blueprintState)` di
+  `RustifyUiState.kt` — dipakai UI + tes. `generateBlueprint` pakai token
+  anti-stale, batalkan job saat pilihan berubah, `finally` tidak membiarkan
+  state nyangkut di `Generating`. Cache zip dihapus hanya setelah simpan sukses.
+- **Reset**: `RustifyViewModel.reset(context)` (tombol "Ganti APK" + BackHandler
+  saat Result/Error) menghapus `cacheDir/rustify/*` + `rustify-last-report.json`,
+  mengosongkan pilihan/blueprint, kembali `Idle`. "Batalkan pilihan"
+  (`clearSelection`) hanya mengosongkan pilihan + blueprint, APK tetap.
+  "Tutup" kartu hasil (`dismissBlueprint`) mempertahankan pilihan.
+- **Gate lokal**: `cargo test` (80 tes) + `cargo clippy --all-targets -- -D
+  warnings`; `./gradlew --no-daemon testDebugUnitTest` (93 tes). CI fork tetap
+  dipicu manual via `workflow_dispatch` (push ke fork tidak memicu workflow).
+- **Artefak CI baru**: `tinker-revE1-debug-apk`.
+
 ## Dokumen pendamping
 
 - `KNOWLEDGE_GRAPH.md` — peta komponen, edge, ADR, dan batas (snapshot 29 Des 2026).

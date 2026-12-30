@@ -1,0 +1,409 @@
+--------- beginning of main
+raw garbage line without threadtime header
+12-30 10:00:00.000  6210  6211 V Rustify             : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:07:13.037  4120  4122 I PackageManager      : Slow dispatch took 18ms on main
+12-30 10:14:26.074  5300  5306 V WindowManager       : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:21:39.111  4120  4128 I PackageManager      : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:28:52.148  6210  6218 I NetworkStats        : Connection to socket closed by peer
+12-30 10:35:05.185  4120  4120 I TinkerApp           : Failed to open file: Permission denied
+12-30 10:42:18.222  4120  4124 D Choreographer       : Slow dispatch took 18ms on main
+12-30 10:49:31.259  4120  4126 D Choreographer       : Connection to socket closed by peer
+12-30 10:56:44.296  4120  4120 I PackageManager      : Slow dispatch took 18ms on main
+12-30 10:03:57.333  5300  5301 I InputDispatcher     : Frame dropped: 2 frames missed
+12-30 10:10:10.370  5300  5303 I ActivityManager     : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:17:23.407  4120  4121 W WindowManager       : Failed to open file: Permission denied
+12-30 10:24:36.444  4120  4127 I Choreographer       : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:31:49.481  4120  4125 D Rustify             : Slow dispatch took 18ms on main
+12-30 10:38:02.518  5300  5302 I FastLog             : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:45:15.555  5300  5306 D PackageManager      : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:52:28.592  6210  6215 W ActivityManager     : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:59:41.629  4120  4125 I WindowManager       : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:06:54.666  5300  5305 D NetworkStats        : Failed to open file: Permission denied
+12-30 10:13:07.703  6210  6217 D TinkerApp           : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:20:20.740  6210  6218 I InputDispatcher     : Failed to open file: Permission denied
+12-30 10:27:33.777  5300  5306 D TinkerApp           : beginning of crash
+12-30 10:34:46.814  5300  5301 I WindowManager       : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:41:59.851  6210  6212 W ViewRootImpl        : Connection to socket closed by peer
+12-30 10:48:12.888  4120  4126 I NetworkStats        : beginning of crash
+12-30 10:55:25.925  4120  4128 W ActivityManager     : Slow dispatch took 18ms on main
+12-30 10:02:38.962  6210  6218 I Choreographer       : Slow dispatch took 18ms on main
+12-30 10:09:51.999  4120  4126 D ActivityManager     : GC freed 2048 objects, 128KB in 3ms
+12-30 10:16:04.036  5300  5302 I WindowManager       : GC freed 2048 objects, 128KB in 3ms
+12-30 10:23:17.073  6210  6218 I TinkerApp           : Frame dropped: 2 frames missed
+12-30 10:30:30.110  4120  4128 E PackageManager      : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:37:43.147  5300  5305 I WindowManager       : Frame dropped: 2 frames missed
+12-30 10:44:56.184  4120  4123 V InputDispatcher     : Slow dispatch took 18ms on main
+12-30 10:51:09.221  4120  4127 W PackageManager      : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:58:22.258  4120  4127 E TinkerApp           : GC freed 2048 objects, 128KB in 3ms
+12-30 10:05:35.295  5300  5309 I FastLog             : beginning of crash
+12-30 10:12:48.332  6210  6213 I ViewRootImpl        : Frame dropped: 2 frames missed
+12-30 10:19:01.369  5300  5308 I FastLog             : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:26:14.406  4120  4125 V PackageManager      : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:33:27.443  5300  5303 V ActivityManager     : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:40:40.480  4120  4120 W WindowManager       : beginning of crash
+12-30 10:47:53.517  4120  4124 I FastLog             : beginning of crash
+12-30 10:54:06.554  4120  4129 I FastLog             : StrictMode policy violation: disk write on main thread
+12-30 10:01:19.591  5300  5303 D ViewRootImpl        : Frame dropped: 2 frames missed
+12-30 10:08:32.628  5300  5306 I ActivityManager     : Slow dispatch took 18ms on main
+12-30 10:15:45.665  4120  4126 I WindowManager       : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:22:58.702  4120  4123 I TinkerApp           : Failed to open file: Permission denied
+12-30 10:29:11.739  4120  4124 I WindowManager       : StrictMode policy violation: disk write on main thread
+12-30 10:36:24.776  5300  5301 V PackageManager      : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:43:37.813  4120  4123 D NetworkStats        : StrictMode policy violation: disk write on main thread
+12-30 10:50:50.850  4120  4126 W TinkerApp           : Failed to open file: Permission denied
+12-30 10:57:03.887  4120  4126 D NetworkStats        : GC freed 2048 objects, 128KB in 3ms
+12-30 10:04:16.924  5300  5308 I NetworkStats        : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:11:29.961  4120  4124 D ActivityManager     : Connection to socket closed by peer
+12-30 10:18:42.998  6210  6218 V Choreographer       : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:25:55.035  4120  4129 I PackageManager      : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:32:08.072  4120  4128 D TinkerApp           : Slow dispatch took 18ms on main
+12-30 10:39:21.109  5300  5301 I FastLog             : Failed to open file: Permission denied
+12-30 10:46:34.146  4120  4129 D InputDispatcher     : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:53:47.183  5300  5301 I InputDispatcher     : Connection to socket closed by peer
+12-30 10:00:00.220  5300  5305 E FastLog             : Frame dropped: 2 frames missed
+12-30 10:07:13.257  4120  4124 I Rustify             : StrictMode policy violation: disk write on main thread
+12-30 10:14:26.294  4120  4121 V InputDispatcher     : Connection to socket closed by peer
+12-30 10:21:39.331  4120  4121 I PackageManager      : GC freed 2048 objects, 128KB in 3ms
+12-30 10:28:52.368  4120  4125 W FastLog             : Frame dropped: 2 frames missed
+12-30 10:35:05.405  4120  4122 I PackageManager      : GC freed 2048 objects, 128KB in 3ms
+12-30 10:42:18.442  5300  5308 V PackageManager      : GC freed 2048 objects, 128KB in 3ms
+12-30 10:49:31.479  6210  6211 E TinkerApp           : GC freed 2048 objects, 128KB in 3ms
+12-30 10:56:44.516  4120  4121 I TinkerApp           : GC freed 2048 objects, 128KB in 3ms
+12-30 10:03:57.553  4120  4129 D Choreographer       : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:10:10.590  6210  6214 I Rustify             : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:17:23.627  4120  4126 W ActivityManager     : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:24:36.664  4120  4122 I Rustify             : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:31:49.701  6210  6217 I ViewRootImpl        : beginning of crash
+12-30 10:38:02.738  4120  4121 V TinkerApp           : beginning of crash
+12-30 10:45:15.775  4120  4125 I TinkerApp           : Failed to open file: Permission denied
+12-30 10:52:28.812  4120  4120 D ActivityManager     : Frame dropped: 2 frames missed
+12-30 10:59:41.849  4120  4123 I Choreographer       : beginning of crash
+12-30 10:06:54.886  5300  5309 I FastLog             : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:13:07.923  4120  4126 V Choreographer       : Failed to open file: Permission denied
+12-30 10:20:20.960  6210  6213 D WindowManager       : Failed to open file: Permission denied
+12-30 10:27:33.997  4120  4127 D NetworkStats        : Frame dropped: 2 frames missed
+12-30 10:34:46.034  4120  4123 D FastLog             : Failed to open file: Permission denied
+12-30 10:41:59.071  4120  4124 W Rustify             : Frame dropped: 2 frames missed
+12-30 10:48:12.108  6210  6218 I PackageManager      : Frame dropped: 2 frames missed
+12-30 10:55:25.145  4120  4121 W Rustify             : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:02:38.182  5300  5304 V InputDispatcher     : Failed to open file: Permission denied
+12-30 10:09:51.219  4120  4125 I PackageManager      : Slow dispatch took 18ms on main
+12-30 10:16:04.256  5300  5309 D ActivityManager     : Failed to open file: Permission denied
+12-30 10:23:17.293  4120  4128 E PackageManager      : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:30:30.330  4120  4126 V Choreographer       : Connection to socket closed by peer
+12-30 10:37:43.367  4120  4121 I Rustify             : beginning of crash
+12-30 10:44:56.404  4120  4126 D Rustify             : beginning of crash
+12-30 10:51:09.441  4120  4123 I ViewRootImpl        : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:58:22.478  5300  5309 D PackageManager      : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:05:35.515  4120  4124 D InputDispatcher     : Connection to socket closed by peer
+12-30 10:12:48.552  6210  6215 I NetworkStats        : Rustify: analyze_apk ok (dex=12, classes=12968)
+--------- beginning of main
+12-30 10:19:01.589  5300  5307 W TinkerApp           : Slow dispatch took 18ms on main
+12-30 10:26:14.626  4120  4128 I InputDispatcher     : Frame dropped: 2 frames missed
+12-30 10:33:27.663  4120  4123 I FastLog             : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:40:40.700  4120  4120 V NetworkStats        : Connection to socket closed by peer
+12-30 10:47:53.737  4120  4127 I InputDispatcher     : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:54:06.774  6210  6216 I FastLog             : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:01:19.811  6210  6210 W WindowManager       : Failed to open file: Permission denied
+12-30 10:08:32.848  4120  4122 W PackageManager      : StrictMode policy violation: disk write on main thread
+12-30 10:15:45.885  4120  4128 D WindowManager       : StrictMode policy violation: disk write on main thread
+12-30 10:22:58.922  4120  4127 I PackageManager      : Connection to socket closed by peer
+12-30 10:29:11.959  4120  4127 I PackageManager      : Failed to open file: Permission denied
+12-30 10:36:24.996  5300  5307 W NetworkStats        : StrictMode policy violation: disk write on main thread
+12-30 10:43:37.033  4120  4123 W Rustify             : beginning of crash
+12-30 10:50:50.070  5300  5303 D WindowManager       : GC freed 2048 objects, 128KB in 3ms
+12-30 10:57:03.107  4120  4124 D PackageManager      : Slow dispatch took 18ms on main
+12-30 10:04:16.144  4120  4122 D TinkerApp           : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:11:29.181  4120  4126 I PackageManager      : StrictMode policy violation: disk write on main thread
+12-30 10:18:42.218  5300  5300 D ViewRootImpl        : Failed to open file: Permission denied
+12-30 10:25:55.255  5300  5300 W InputDispatcher     : Failed to open file: Permission denied
+12-30 10:32:08.292  5300  5300 E Rustify             : Failed to open file: Permission denied
+12-30 10:39:21.329  5300  5308 I PackageManager      : Connection to socket closed by peer
+12-30 10:46:34.366  4120  4127 D ViewRootImpl        : StrictMode policy violation: disk write on main thread
+12-30 10:53:47.403  4120  4126 D ViewRootImpl        : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:00:00.440  5300  5302 E PackageManager      : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:07:13.477  5300  5309 I ActivityManager     : Slow dispatch took 18ms on main
+12-30 10:14:26.514  6210  6216 D NetworkStats        : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:21:39.551  4120  4124 D FastLog             : StrictMode policy violation: disk write on main thread
+12-30 10:28:52.588  4120  4125 W ViewRootImpl        : GC freed 2048 objects, 128KB in 3ms
+12-30 10:35:05.625  5300  5304 W NetworkStats        : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:42:18.662  6210  6218 V Choreographer       : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:49:31.699  6210  6211 W ActivityManager     : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:56:44.736  4120  4123 W InputDispatcher     : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:03:57.773  4120  4122 I WindowManager       : Connection to socket closed by peer
+12-30 10:10:10.810  4120  4127 I Choreographer       : FastLog: imported 4.812 lines in 3.2 ms
+raw garbage line without threadtime header
+12-30 10:17:23.847  5300  5309 E WindowManager       : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:24:36.884  4120  4121 I Rustify             : Connection to socket closed by peer
+12-30 10:31:49.921  6210  6216 I FastLog             : Slow dispatch took 18ms on main
+12-30 10:38:02.958  5300  5303 D Rustify             : Connection to socket closed by peer
+12-30 10:45:15.995  4120  4129 W Choreographer       : beginning of crash
+12-30 10:52:28.032  5300  5305 V Choreographer       : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:59:41.069  5300  5307 D Choreographer       : StrictMode policy violation: disk write on main thread
+12-30 10:06:54.106  6210  6212 I PackageManager      : GC freed 2048 objects, 128KB in 3ms
+12-30 10:13:07.143  5300  5308 W NetworkStats        : Failed to open file: Permission denied
+12-30 10:20:20.180  6210  6219 D FastLog             : Slow dispatch took 18ms on main
+12-30 10:27:33.217  4120  4127 D NetworkStats        : Connection to socket closed by peer
+12-30 10:34:46.254  5300  5306 D NetworkStats        : Frame dropped: 2 frames missed
+12-30 10:41:59.291  4120  4127 D Rustify             : Frame dropped: 2 frames missed
+12-30 10:48:12.328  4120  4129 I Rustify             : beginning of crash
+12-30 10:55:25.365  4120  4128 E WindowManager       : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:02:38.402  6210  6216 I FastLog             : StrictMode policy violation: disk write on main thread
+12-30 10:09:51.439  6210  6217 I ActivityManager     : Slow dispatch took 18ms on main
+12-30 10:16:04.476  4120  4123 I FastLog             : GC freed 2048 objects, 128KB in 3ms
+12-30 10:23:17.513  6210  6219 D PackageManager      : beginning of crash
+12-30 10:30:30.550  4120  4126 A PackageManager      : Frame dropped: 2 frames missed
+12-30 10:37:43.587  4120  4127 D Rustify             : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:44:56.624  4120  4123 D PackageManager      : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:51:09.661  4120  4123 I Rustify             : Connection to socket closed by peer
+12-30 10:58:22.698  5300  5309 D WindowManager       : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:05:35.735  4120  4123 D Rustify             : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:12:48.772  6210  6218 D ActivityManager     : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:19:01.809  5300  5304 I TinkerApp           : StrictMode policy violation: disk write on main thread
+12-30 10:26:14.846  4120  4120 I NetworkStats        : StrictMode policy violation: disk write on main thread
+12-30 10:33:27.883  5300  5305 D ActivityManager     : GC freed 2048 objects, 128KB in 3ms
+12-30 10:40:40.920  5300  5301 W ViewRootImpl        : StrictMode policy violation: disk write on main thread
+12-30 10:47:53.957  4120  4129 I ActivityManager     : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:54:06.994  4120  4129 E WindowManager       : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:01:19.031  4120  4128 W InputDispatcher     : Connection to socket closed by peer
+12-30 10:08:32.068  5300  5303 W ViewRootImpl        : StrictMode policy violation: disk write on main thread
+12-30 10:15:45.105  5300  5304 W ViewRootImpl        : GC freed 2048 objects, 128KB in 3ms
+12-30 10:22:58.142  5300  5309 V WindowManager       : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:29:11.179  6210  6213 D WindowManager       : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:36:24.216  4120  4122 I TinkerApp           : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:43:37.253  5300  5307 I NetworkStats        : GC freed 2048 objects, 128KB in 3ms
+12-30 10:50:50.290  4120  4123 D Rustify             : StrictMode policy violation: disk write on main thread
+12-30 10:57:03.327  4120  4123 E InputDispatcher     : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:04:16.364  5300  5301 I TinkerApp           : GC freed 2048 objects, 128KB in 3ms
+12-30 10:11:29.401  4120  4121 V Rustify             : Connection to socket closed by peer
+12-30 10:18:42.438  6210  6219 E NetworkStats        : Slow dispatch took 18ms on main
+12-30 10:25:55.475  5300  5304 I Rustify             : beginning of crash
+12-30 10:32:08.512  5300  5307 I InputDispatcher     : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:39:21.549  5300  5305 I ActivityManager     : Slow dispatch took 18ms on main
+12-30 10:46:34.586  4120  4129 I ActivityManager     : GC freed 2048 objects, 128KB in 3ms
+12-30 10:53:47.623  5300  5300 W TinkerApp           : StrictMode policy violation: disk write on main thread
+12-30 10:00:00.660  5300  5307 E TinkerApp           : Connection to socket closed by peer
+12-30 10:07:13.697  5300  5307 E NetworkStats        : Frame dropped: 2 frames missed
+12-30 10:14:26.734  5300  5305 D WindowManager       : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:21:39.771  4120  4126 I Rustify             : Failed to open file: Permission denied
+12-30 10:28:52.808  5300  5300 I Choreographer       : GC freed 2048 objects, 128KB in 3ms
+12-30 10:35:05.845  4120  4121 E ViewRootImpl        : beginning of crash
+12-30 10:42:18.882  4120  4128 I ActivityManager     : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:49:31.919  5300  5305 I NetworkStats        : StrictMode policy violation: disk write on main thread
+12-30 10:56:44.956  4120  4123 D TinkerApp           : GC freed 2048 objects, 128KB in 3ms
+12-30 10:03:57.993  5300  5307 D InputDispatcher     : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:10:10.030  6210  6212 D ActivityManager     : beginning of crash
+12-30 10:17:23.067  5300  5301 D WindowManager       : StrictMode policy violation: disk write on main thread
+12-30 10:24:36.104  4120  4122 I Rustify             : beginning of crash
+12-30 10:31:49.141  6210  6214 I NetworkStats        : StrictMode policy violation: disk write on main thread
+--------- beginning of main
+12-30 10:38:02.178  4120  4127 I ViewRootImpl        : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:45:15.215  5300  5308 I TinkerApp           : Slow dispatch took 18ms on main
+12-30 10:52:28.252  4120  4126 D PackageManager      : GC freed 2048 objects, 128KB in 3ms
+12-30 10:59:41.289  4120  4124 I InputDispatcher     : Connection to socket closed by peer
+12-30 10:06:54.326  6210  6217 W NetworkStats        : beginning of crash
+12-30 10:13:07.363  5300  5305 D PackageManager      : Failed to open file: Permission denied
+12-30 10:20:20.400  5300  5305 W FastLog             : Connection to socket closed by peer
+12-30 10:27:33.437  5300  5303 W ViewRootImpl        : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:34:46.474  4120  4127 I ViewRootImpl        : Failed to open file: Permission denied
+12-30 10:41:59.511  6210  6212 I ActivityManager     : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:48:12.548  5300  5309 D WindowManager       : StrictMode policy violation: disk write on main thread
+12-30 10:55:25.585  4120  4128 W ActivityManager     : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:02:38.622  5300  5302 V Rustify             : Frame dropped: 2 frames missed
+12-30 10:09:51.659  5300  5306 I Choreographer       : beginning of crash
+12-30 10:16:04.696  5300  5305 I NetworkStats        : beginning of crash
+12-30 10:23:17.733  4120  4129 V Rustify             : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:30:30.770  6210  6211 I WindowManager       : Slow dispatch took 18ms on main
+12-30 10:37:43.807  5300  5302 I ActivityManager     : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:44:56.844  4120  4120 D Choreographer       : Failed to open file: Permission denied
+12-30 10:51:09.881  4120  4123 I InputDispatcher     : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:58:22.918  4120  4122 D ViewRootImpl        : Connection to socket closed by peer
+12-30 10:05:35.955  6210  6213 I InputDispatcher     : FastLog: imported 4.812 lines in 3.2 ms
+12-30 10:12:48.992  4120  4127 I NetworkStats        : GC freed 2048 objects, 128KB in 3ms
+12-30 10:19:01.029  6210  6210 W NetworkStats        : GC freed 2048 objects, 128KB in 3ms
+12-30 10:26:14.066  6210  6218 D NetworkStats        : Frame dropped: 2 frames missed
+12-30 10:33:27.103  5300  5304 I ViewRootImpl        : GC freed 2048 objects, 128KB in 3ms
+12-30 10:40:40.140  5300  5304 D ViewRootImpl        : StrictMode policy violation: disk write on main thread
+12-30 10:47:53.177  4120  4123 I Choreographer       : Connection to socket closed by peer
+12-30 10:54:06.214  4120  4124 V ViewRootImpl        : GC freed 2048 objects, 128KB in 3ms
+12-30 10:01:19.251  4120  4129 W ActivityManager     : Connection to socket closed by peer
+12-30 10:08:32.288  6210  6217 W Rustify             : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:15:45.325  5300  5305 D FastLog             : Connection to socket closed by peer
+12-30 10:22:58.362  4120  4122 I ActivityManager     : GC freed 2048 objects, 128KB in 3ms
+12-30 10:29:11.399  5300  5300 I TinkerApp           : Slow dispatch took 18ms on main
+12-30 10:36:24.436  4120  4125 I TinkerApp           : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 10:43:37.473  4120  4128 W Choreographer       : beginning of crash
+12-30 10:50:50.510  5300  5304 W Rustify             : StrictMode policy violation: disk write on main thread
+12-30 10:57:03.547  4120  4125 W NetworkStats        : Slow dispatch took 18ms on main
+12-30 10:04:16.584  4120  4123 W ViewRootImpl        : beginning of crash
+12-30 10:11:29.621  4120  4121 W ActivityManager     : GC freed 2048 objects, 128KB in 3ms
+12-30 10:18:42.658  5300  5301 I Rustify             : Connection to socket closed by peer
+12-30 10:25:55.695  5300  5305 D FastLog             : StrictMode policy violation: disk write on main thread
+12-30 10:32:08.732  4120  4129 W PackageManager      : Frame dropped: 2 frames missed
+12-30 10:39:21.769  5300  5303 I NetworkStats        : GC freed 2048 objects, 128KB in 3ms
+12-30 10:46:34.806  6210  6216 D ActivityManager     : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 10:53:47.843  4120  4127 D FastLog             : beginning of crash
+12-30 11:00:00.880  4120  4126 I PackageManager      : Failed to open file: Permission denied
+12-30 11:07:13.917  5300  5302 W WindowManager       : StrictMode policy violation: disk write on main thread
+12-30 11:14:26.954  5300  5306 E Rustify             : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 11:21:39.991  6210  6215 D NetworkStats        : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 11:28:52.028  4120  4121 E Choreographer       : beginning of crash
+12-30 11:35:05.065  6210  6215 V Rustify             : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 11:42:18.102  4120  4127 D FastLog             : Connection to socket closed by peer
+12-30 11:49:31.139  4120  4120 W FastLog             : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:56:44.176  5300  5303 V PackageManager      : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 11:03:57.213  5300  5303 W FastLog             : Frame dropped: 2 frames missed
+12-30 11:10:10.250  4120  4129 V TinkerApp           : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:17:23.287  5300  5304 W WindowManager       : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 11:24:36.324  4120  4120 D FastLog             : Connection to socket closed by peer
+12-30 11:31:49.361  4120  4120 D ActivityManager     : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:38:02.398  6210  6216 I WindowManager       : StrictMode policy violation: disk write on main thread
+12-30 11:45:15.435  5300  5305 I WindowManager       : StrictMode policy violation: disk write on main thread
+12-30 11:52:28.472  5300  5303 E ActivityManager     : beginning of crash
+12-30 11:59:41.509  4120  4127 I ActivityManager     : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 11:06:54.546  5300  5306 I WindowManager       : StrictMode policy violation: disk write on main thread
+12-30 11:13:07.583  6210  6217 V WindowManager       : Frame dropped: 2 frames missed
+12-30 11:20:20.620  5300  5302 V Rustify             : Connection to socket closed by peer
+12-30 11:27:33.657  6210  6219 I Choreographer       : Failed to open file: Permission denied
+raw garbage line without threadtime header
+12-30 11:34:46.694  5300  5308 D PackageManager      : Connection to socket closed by peer
+12-30 11:41:59.731  5300  5301 W WindowManager       : beginning of crash
+12-30 11:48:12.768  6210  6213 I FastLog             : Failed to open file: Permission denied
+12-30 11:55:25.805  4120  4127 I WindowManager       : Frame dropped: 2 frames missed
+12-30 11:02:38.842  5300  5305 I Choreographer       : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:09:51.879  6210  6217 V WindowManager       : Slow dispatch took 18ms on main
+12-30 11:16:04.916  5300  5301 I Choreographer       : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:23:17.953  5300  5300 I PackageManager      : beginning of crash
+12-30 11:30:30.990  4120  4121 I ViewRootImpl        : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 11:37:43.027  4120  4129 D WindowManager       : Connection to socket closed by peer
+12-30 11:44:56.064  5300  5303 D NetworkStats        : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 11:51:09.101  4120  4125 W Choreographer       : Slow dispatch took 18ms on main
+12-30 11:58:22.138  4120  4129 D ViewRootImpl        : beginning of crash
+12-30 11:05:35.175  5300  5309 I PackageManager      : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 11:12:48.212  5300  5304 V Rustify             : GC freed 2048 objects, 128KB in 3ms
+12-30 11:19:01.249  4120  4125 V TinkerApp           : Connection to socket closed by peer
+12-30 11:26:14.286  6210  6216 V ActivityManager     : Slow dispatch took 18ms on main
+12-30 11:33:27.323  6210  6218 D ViewRootImpl        : StrictMode policy violation: disk write on main thread
+12-30 11:40:40.360  4120  4122 D Choreographer       : Connection to socket closed by peer
+12-30 11:47:53.397  5300  5301 W TinkerApp           : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:54:06.434  5300  5300 I Rustify             : StrictMode policy violation: disk write on main thread
+12-30 11:01:19.471  6210  6216 I NetworkStats        : Failed to open file: Permission denied
+12-30 11:08:32.508  4120  4123 I WindowManager       : Frame dropped: 2 frames missed
+12-30 11:15:45.545  5300  5301 D InputDispatcher     : StrictMode policy violation: disk write on main thread
+12-30 11:22:58.582  5300  5304 V ViewRootImpl        : Connection to socket closed by peer
+12-30 11:29:11.619  4120  4120 D FastLog             : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:36:24.656  4120  4124 D ActivityManager     : StrictMode policy violation: disk write on main thread
+12-30 11:43:37.693  6210  6216 D ViewRootImpl        : beginning of crash
+12-30 11:50:50.730  6210  6213 I Choreographer       : Slow dispatch took 18ms on main
+--------- beginning of main
+12-30 11:57:03.767  5300  5300 I NetworkStats        : Slow dispatch took 18ms on main
+12-30 11:04:16.804  4120  4129 I ViewRootImpl        : Failed to open file: Permission denied
+12-30 11:11:29.841  4120  4121 I Choreographer       : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:18:42.878  5300  5307 W Choreographer       : Slow dispatch took 18ms on main
+12-30 11:25:55.915  5300  5301 D InputDispatcher     : Failed to open file: Permission denied
+12-30 11:32:08.952  5300  5301 I Rustify             : Frame dropped: 2 frames missed
+12-30 11:39:21.989  4120  4125 W WindowManager       : beginning of crash
+12-30 11:46:34.026  6210  6211 I FastLog             : Frame dropped: 2 frames missed
+12-30 11:53:47.063  4120  4122 D TinkerApp           : GC freed 2048 objects, 128KB in 3ms
+12-30 11:00:00.100  4120  4122 I WindowManager       : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:07:13.137  6210  6217 I InputDispatcher     : Connection to socket closed by peer
+12-30 11:14:26.174  5300  5309 I InputDispatcher     : Frame dropped: 2 frames missed
+12-30 11:21:39.211  6210  6215 D WindowManager       : StrictMode policy violation: disk write on main thread
+12-30 11:28:52.248  5300  5304 W InputDispatcher     : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 11:35:05.285  4120  4128 V NetworkStats        : StrictMode policy violation: disk write on main thread
+12-30 11:42:18.322  4120  4120 D Rustify             : Slow dispatch took 18ms on main
+12-30 11:49:31.359  6210  6211 I PackageManager      : Failed to open file: Permission denied
+12-30 11:56:44.396  5300  5309 I ActivityManager     : StrictMode policy violation: disk write on main thread
+12-30 11:03:57.433  5300  5303 D NetworkStats        : beginning of crash
+12-30 11:10:10.470  4120  4120 I Choreographer       : Slow dispatch took 18ms on main
+12-30 11:17:23.507  5300  5302 V NetworkStats        : StrictMode policy violation: disk write on main thread
+12-30 11:24:36.544  5300  5308 I Choreographer       : Frame dropped: 2 frames missed
+12-30 11:31:49.581  4120  4126 I Choreographer       : Connection to socket closed by peer
+12-30 11:38:02.618  4120  4125 V WindowManager       : beginning of crash
+12-30 11:45:15.655  6210  6216 D InputDispatcher     : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:52:28.692  4120  4121 I TinkerApp           : Frame dropped: 2 frames missed
+12-30 11:59:41.729  4120  4126 D WindowManager       : GC freed 2048 objects, 128KB in 3ms
+12-30 11:06:54.766  5300  5306 I Choreographer       : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:13:07.803  6210  6218 D ViewRootImpl        : beginning of crash
+12-30 11:20:20.840  4120  4120 D TinkerApp           : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 11:27:33.877  4120  4127 D TinkerApp           : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:34:46.914  4120  4124 W WindowManager       : beginning of crash
+12-30 11:41:59.951  5300  5308 V Choreographer       : Connection to socket closed by peer
+12-30 11:48:12.988  4120  4129 D TinkerApp           : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:55:25.025  6210  6219 W TinkerApp           : StrictMode policy violation: disk write on main thread
+12-30 11:02:38.062  4120  4126 D FastLog             : StrictMode policy violation: disk write on main thread
+12-30 11:09:51.099  5300  5304 I NetworkStats        : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 11:16:04.136  5300  5303 D NetworkStats        : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 11:23:17.173  4120  4129 E NetworkStats        : GC freed 2048 objects, 128KB in 3ms
+12-30 11:30:30.210  5300  5308 I TinkerApp           : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 11:37:43.247  5300  5302 W ActivityManager     : StrictMode policy violation: disk write on main thread
+12-30 11:44:56.284  4120  4128 E PackageManager      : Slow dispatch took 18ms on main
+12-30 11:51:09.321  4120  4121 W Rustify             : StrictMode policy violation: disk write on main thread
+12-30 11:58:22.358  5300  5302 W WindowManager       : Rustify: analyze_apk ok (dex=12, classes=12968)
+12-30 11:05:35.395  5300  5305 E ViewRootImpl        : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 11:12:48.432  5300  5308 D ViewRootImpl        : Slow dispatch took 18ms on main
+12-30 11:19:01.469  4120  4123 V WindowManager       : Frame dropped: 2 frames missed
+12-30 11:26:14.506  4120  4122 V NetworkStats        : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:33:27.543  6210  6217 I ActivityManager     : Slow dispatch took 18ms on main
+12-30 11:40:40.580  4120  4124 D TinkerApp           : beginning of crash
+12-30 11:47:53.617  6210  6219 I WindowManager       : GC freed 2048 objects, 128KB in 3ms
+12-30 11:54:06.654  4120  4124 D FastLog             : Failed to open file: Permission denied
+12-30 11:01:19.691  6210  6219 I WindowManager       : StrictMode policy violation: disk write on main thread
+12-30 11:08:32.728  5300  5308 V PackageManager      : Connection to socket closed by peer
+12-30 11:15:45.765  4120  4122 D ActivityManager     : Connection to socket closed by peer
+12-30 11:22:58.802  4120  4123 I TinkerApp           : Slow dispatch took 18ms on main
+12-30 11:29:11.839  5300  5305 V PackageManager      : beginning of crash
+12-30 11:36:24.876  5300  5308 I ViewRootImpl        : StrictMode policy violation: disk write on main thread
+12-30 11:43:37.913  4120  4126 E Rustify             : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 11:50:50.950  4120  4121 D WindowManager       : Connection to socket closed by peer
+12-30 11:57:03.987  6210  6215 D Choreographer       : beginning of crash
+12-30 11:04:16.024  4120  4122 W NetworkStats        : StrictMode policy violation: disk write on main thread
+12-30 11:11:29.061  6210  6212 W WindowManager       : StrictMode policy violation: disk write on main thread
+12-30 11:18:42.098  4120  4124 D FastLog             : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 11:25:55.135  4120  4124 I PackageManager      : StrictMode policy violation: disk write on main thread
+12-30 11:32:08.172  4120  4120 I FastLog             : GC freed 2048 objects, 128KB in 3ms
+12-30 11:39:21.209  4120  4120 W Choreographer       : GC freed 2048 objects, 128KB in 3ms
+12-30 11:46:34.246  4120  4125 I ViewRootImpl        : StrictMode policy violation: disk write on main thread
+12-30 11:53:47.283  5300  5305 E NetworkStats        : StrictMode policy violation: disk write on main thread
+12-30 11:00:00.320  4120  4128 D WindowManager       : Failed to open file: Permission denied
+12-30 11:07:13.357  4120  4126 I TinkerApp           : beginning of crash
+12-30 11:14:26.394  4120  4125 D Choreographer       : GC freed 2048 objects, 128KB in 3ms
+12-30 11:21:39.431  4120  4127 I ViewRootImpl        : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:28:52.468  6210  6217 D ActivityManager     : Frame dropped: 2 frames missed
+12-30 11:35:05.505  5300  5306 D ActivityManager     : Slow dispatch took 18ms on main
+12-30 11:42:18.542  6210  6216 D TinkerApp           : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 11:49:31.579  4120  4129 I NetworkStats        : Displayed com.tinker.app/.MainActivity: +412ms
+12-30 11:56:44.616  4120  4121 D Choreographer       : Frame dropped: 2 frames missed
+12-30 11:03:57.653  5300  5309 V TinkerApp           : StrictMode policy violation: disk write on main thread
+12-30 11:10:10.690  4120  4125 I WindowManager       : Connection to socket closed by peer
+12-30 11:17:23.727  4120  4128 D Choreographer       : GC freed 2048 objects, 128KB in 3ms
+12-30 11:24:36.764  4120  4121 V TinkerApp           : StrictMode policy violation: disk write on main thread
+12-30 11:31:49.801  5300  5306 E WindowManager       : GC freed 2048 objects, 128KB in 3ms
+12-30 11:38:02.838  4120  4127 D InputDispatcher     : GC freed 2048 objects, 128KB in 3ms
+12-30 11:45:15.875  6210  6217 D TinkerApp           : Slow dispatch took 18ms on main
+12-30 11:52:28.912  5300  5302 W NetworkStats        : Slow dispatch took 18ms on main
+12-30 11:59:41.949  6210  6215 I WindowManager       : beginning of crash
+12-30 11:06:54.986  5300  5304 W TinkerApp           : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:13:07.023  4120  4128 D FastLog             : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:20:20.060  4120  4127 V PackageManager      : Connection to socket closed by peer
+12-30 11:27:33.097  4120  4127 W PackageManager      : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:34:46.134  5300  5301 V ViewRootImpl        : StrictMode policy violation: disk write on main thread
+12-30 11:41:59.171  5300  5306 W InputDispatcher     : Slow dispatch took 18ms on main
+12-30 11:48:12.208  4120  4125 I NetworkStats        : StrictMode policy violation: disk write on main thread
+12-30 11:55:25.245  6210  6218 D PackageManager      : Connection to socket closed by peer
+12-30 11:02:38.282  4120  4122 I ActivityManager     : Slow dispatch took 18ms on main
+12-30 11:09:51.319  5300  5302 D TinkerApp           : Frame dropped: 2 frames missed
+--------- beginning of main
+12-30 11:16:04.356  6210  6213 D PackageManager      : GC freed 2048 objects, 128KB in 3ms
+12-30 11:23:17.393  4120  4124 D PackageManager      : GC freed 2048 objects, 128KB in 3ms
+12-30 11:30:30.430  4120  4124 I WindowManager       : beginning of crash
+12-30 11:37:43.467  6210  6212 I InputDispatcher     : FastLog: imported 4.812 lines in 3.2 ms
+12-30 11:44:56.504  4120  4129 I InputDispatcher     : Frame dropped: 2 frames missed
+raw garbage line without threadtime header
+12-30 11:51:09.541  5300  5300 W ActivityManager     : Slow dispatch took 18ms on main
+12-30 11:58:22.578  4120  4129 D FastLog             : Connection to socket closed by peer
+12-30 11:05:35.615  5300  5309 I NetworkStats        : beginning of crash
+12-30 11:12:48.652  4120  4124 I ViewRootImpl        : GC freed 2048 objects, 128KB in 3ms
+12-30 11:19:01.689  5300  5301 I TinkerApp           : StrictMode policy violation: disk write on main thread
+12-30 11:26:14.726  5300  5307 I Choreographer       : Connection to socket closed by peer
+12-30 11:33:27.763  4120  4125 W Choreographer       : Frame dropped: 2 frames missed
