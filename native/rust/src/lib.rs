@@ -10,6 +10,7 @@ pub mod apk_analyzer;
 pub mod dex;
 pub mod jni_bridge;
 pub mod log_parser;
+pub mod scaffold_gen;
 
 use std::panic::PanicHookInfo;
 use std::sync::{Mutex, Once, OnceLock};
