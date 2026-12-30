@@ -41,3 +41,16 @@ sealed interface BlueprintState {
         val detailJson: String? = null,
     ) : BlueprintState
 }
+
+/**
+ * Kondisi tombol "Scaffold Rust" aktif (rev E.1) — satu sumber kebenaran yang
+ * dipakai UI dan unit test: ada class terpilih, salinan APK masih di cache,
+ * dan tidak sedang men-generate.
+ */
+fun canScaffold(
+    selectedCount: Int,
+    cachedApkPath: String?,
+    blueprintState: BlueprintState,
+): Boolean = selectedCount > 0 &&
+    !cachedApkPath.isNullOrBlank() &&
+    blueprintState != BlueprintState.Generating

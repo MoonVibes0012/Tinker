@@ -162,7 +162,7 @@ fun RustifyScreen(
                         if (viewModel.toggleClass(key)) null else "Maksimal 50 class per generate."
                 },
                 onSelectAllApp = {
-                    viewModel.selectAllAppClasses(current.report.appClasses.map { it.descriptor })
+                    viewModel.selectAllAppClasses(current.report.appClasses)
                     selectionNotice = null
                 },
                 onGenerate = viewModel::generateBlueprint,
@@ -172,7 +172,7 @@ fun RustifyScreen(
                         .replace(Regex("[^A-Za-z0-9._-]"), "_")
                     blueprintLauncher.launch("tinker-blueprint-$base-${System.currentTimeMillis()}.zip")
                 },
-                onDismissBlueprint = viewModel::resetBlueprint,
+                onDismissBlueprint = viewModel::dismissBlueprint,
             )
         }
     }
@@ -350,11 +350,9 @@ private fun ResultContent(
         report.candidates.forEach { candidate ->
             CandidateRow(
                 candidate,
-                selected = selectedClasses.contains(
-                    candidate.descriptorKey(),
-                ),
+                selected = selectedClasses.contains(candidate.selectionKey),
                 enabled = !candidate.isFramework,
-                onToggle = { onToggle(candidate.descriptorKey()) },
+                onToggle = { onToggle(candidate.selectionKey) },
             )
         }
     }
@@ -374,9 +372,9 @@ private fun ResultContent(
         report.portability.forEach { entry ->
             PortabilityRow(
                 entry,
-                selected = selectedClasses.contains(entry.descriptorKey()),
+                selected = selectedClasses.contains(entry.selectionKey),
                 enabled = !entry.isFramework,
-                onToggle = { onToggle(entry.descriptorKey()) },
+                onToggle = { onToggle(entry.selectionKey) },
             )
         }
     }
@@ -409,8 +407,8 @@ private fun ResultContent(
             report.appClasses.forEach { appClass ->
                 AppClassRow(
                     appClass = appClass,
-                    selected = selectedClasses.contains(appClass.descriptor),
-                    onToggle = { onToggle(appClass.descriptor) },
+                    selected = selectedClasses.contains(appClass.selectionKey),
+                    onToggle = { onToggle(appClass.selectionKey) },
                 )
             }
         }
@@ -444,8 +442,7 @@ private fun ResultContent(
         TButton(
             text = "Scaffold Rust",
             onClick = onGenerate,
-            enabled = selectedClasses.isNotEmpty() && cachedApkPath != null &&
-                blueprintState != BlueprintState.Generating,
+            enabled = canScaffold(selectedClasses.size, cachedApkPath, blueprintState),
             modifier = Modifier.weight(1f),
         )
         TButton(
@@ -543,16 +540,6 @@ private fun SectionLabel(text: String) {
         color = MaterialTheme.colorScheme.onBackground,
     )
 }
-
-/** Key pilihan untuk HotCandidate: descriptor bila ada, else normalisasi dotted. */
-private fun HotCandidate.descriptorKey(): String =
-    if (packageName.isNotEmpty()) "L${fullName.replace('.', '/')};"
-    else "L${className};"
-
-/** Key pilihan untuk PortabilityEntry (pola sama). */
-private fun PortabilityEntry.descriptorKey(): String =
-    if (fullName.contains('.')) "L${fullName.replace('.', '/')};"
-    else "L${className};"
 
 @Composable
 private fun CandidateRow(

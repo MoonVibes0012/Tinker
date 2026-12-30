@@ -60,10 +60,12 @@ class RustifyViewModelTest {
 
     @Test
     fun select_all_app_classes_caps_at_50() {
-        val descriptors = (0 until 80).map { "Lcom/foo/C$it;" }
-        viewModel.selectAllAppClasses(descriptors)
+        val classes = (0 until 80).map { i ->
+            AppClassCandidate(descriptor = "Lcom/foo/C$i;", fullName = "com.foo.C$i", category = "plain")
+        }
+        viewModel.selectAllAppClasses(classes)
         assertEquals(50, viewModel.selectedClasses.value.size)
-        assertEquals(descriptors.take(50).toSet(), viewModel.selectedClasses.value)
+        assertEquals(classes.take(50).map { it.descriptor }.toSet(), viewModel.selectedClasses.value)
     }
 
     @Test

@@ -30,6 +30,9 @@ object ApkPicker {
     /** Subfolder cache internal khusus salinan APK Rustify. */
     private const val CACHE_SUBDIR = "rustify"
 
+    /** Prefix berkas salinan APK di cache Rustify (`picked-<ts>.apk`). */
+    private const val PICKED_PREFIX = "picked-"
+
     /** Batas aman salinan APK (cache internal bukan tempat menyimpan file raksasa). */
     const val MAX_APK_BYTES: Long = 512L * 1024 * 1024
 
@@ -98,7 +101,7 @@ object ApkPicker {
             runCatching {
                 cleanupCache(context)
                 val dir = File(context.cacheDir, CACHE_SUBDIR).apply { mkdirs() }
-                val target = File(dir, "picked-${System.currentTimeMillis()}.apk")
+                val target = File(dir, "$PICKED_PREFIX${System.currentTimeMillis()}.apk")
                 try {
                     val input = context.contentResolver.openInputStream(uri)
                         ?: throw IOException("ContentResolver tidak memberi stream untuk URI ini")
@@ -119,6 +122,22 @@ object ApkPicker {
         if (path.isNullOrBlank()) return
         runCatching { File(path).delete() }
     }
+
+    /**
+     * Cari salinan APK terbaru yang masih valid di [dir] (rev E.1). Dipakai
+     * saat memulihkan laporan terakhir: laporan tanpa berkas APK tidak bisa
+     * di-scaffold, jadi harus dideteksi. Murni java.io.File — diuji di JVM.
+     */
+    fun findLatestApk(dir: File): File? {
+        val files = dir.listFiles { file ->
+            file.isFile && file.name.startsWith(PICKED_PREFIX) && file.name.endsWith(".apk") && file.length() > 0L
+        } ?: return null
+        return files.maxWithOrNull(compareBy<File> { it.lastModified() }.thenBy { it.name })
+    }
+
+    /** Path absolut salinan APK terbaru di cache Rustify, atau null bila tidak ada. */
+    fun findLatestCachedApk(context: Context): String? =
+        findLatestApk(File(context.cacheDir, CACHE_SUBDIR))?.absolutePath
 
     /** Hapus semua salinan APK lama di `cacheDir/rustify`. */
     fun cleanupCache(context: Context) {
