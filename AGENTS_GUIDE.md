@@ -226,6 +226,37 @@ Setelah tiap push, lapor 1–2 kalimat: `Pushed [scope] message — CI: X`.
   error path, cleanup, regresi T1); Kotlin `BlueprintBridgeTest`,
   `RustifyViewModelTest` (toggle, batas 50, select-all, reset, error mapping).
 
+## Catatan hotfix rev E.1 (Rustify T2 — selection & reset)
+
+- **Root cause tombol "Scaffold Rust" mati**: `restoreCachedReport()` dijalankan
+  `LaunchedEffect(Unit)` setiap layar Rustify masuk komposisi (termasuk rotasi)
+  dan menimpa `_uiState` dengan `Result(report, cachedApkPath = null)`; laporan
+  cache juga dipulihkan tanpa APK. Syarat `cachedApkPath != null` tidak pernah
+  terpenuhi → checkbox tidak mengaktifkan tombol, dan notice "Pilih ulang APK"
+  hilang saat `selectedClasses.isNotEmpty()`.
+- **Aturan baru**: `cachedApkPath` hanya diisi lewat `onAnalysisSuccess`
+  (satu jalur dengan `Result`); `restoreCachedReport` hanya jalan bila
+  `shouldRestoreReport()` (state Idle, tanpa APK, tanpa pick berjalan) dan
+  `ApkPicker.findLatestCachedApk` menemukan `picked-*.apk` valid.
+- **Key seleksi kanonik**: `descriptor` DEX `L...;` ada di `candidates`,
+  `portability`, `app_classes` (Rust) → `selectionKey` di model Kotlin
+  (fallback `fullName` untuk JSON lama). UI tidak lagi menurunkan descriptor
+  sendiri. `scaffold_gen::normalize_to_descriptor` menerima descriptor tanpa
+  slash (`LLoader;`) agar class default-package tidak di-mangle.
+- **Tombol**: `canScaffold(selectedCount, cachedApkPath, blueprintState)` di
+  `RustifyUiState.kt` — dipakai UI + tes. `generateBlueprint` pakai token
+  anti-stale, batalkan job saat pilihan berubah, `finally` tidak membiarkan
+  state nyangkut di `Generating`. Cache zip dihapus hanya setelah simpan sukses.
+- **Reset**: `RustifyViewModel.reset(context)` (tombol "Ganti APK" + BackHandler
+  saat Result/Error) menghapus `cacheDir/rustify/*` + `rustify-last-report.json`,
+  mengosongkan pilihan/blueprint, kembali `Idle`. "Batalkan pilihan"
+  (`clearSelection`) hanya mengosongkan pilihan + blueprint, APK tetap.
+  "Tutup" kartu hasil (`dismissBlueprint`) mempertahankan pilihan.
+- **Gate lokal**: `cargo test` (80 tes) + `cargo clippy --all-targets -- -D
+  warnings`; `./gradlew --no-daemon testDebugUnitTest` (93 tes). CI fork tetap
+  dipicu manual via `workflow_dispatch` (push ke fork tidak memicu workflow).
+- **Artefak CI baru**: `tinker-revE1-debug-apk`.
+
 ## Dokumen pendamping
 
 - `KNOWLEDGE_GRAPH.md` — peta komponen, edge, ADR, dan batas (snapshot 29 Des 2026).

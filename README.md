@@ -279,6 +279,55 @@ Stub TIDAK memakai `todo!()` di signature non-Never — nilai default saja
 (`0`, `false`, `String::new()`, `null_mut`), sehingga crate hasil generate
 compile.
 
+### Hotfix rev E.1 — alur pilih → scaffold → reset
+
+Root cause tombol **Scaffold Rust** tetap disabled (laporan tes HP): `RustifyScreen`
+memanggil `restoreCachedReport()` di setiap masuk layar (termasuk saat rotasi),
+dan fungsi itu menimpa state `Result` live dengan `Result(report, cachedApkPath = null)`.
+Laporan dari `files/rustify-last-report.json` juga dipulihkan tanpa memeriksa
+salinan APK di cache. Karena syarat tombol aktif membutuhkan `cachedApkPath != null`,
+checkbox yang dicentang tidak pernah mengaktifkan tombol; teks petunjuk
+"Pilih ulang APK…" ikut hilang begitu ada class terpilih.
+
+Perbaikan:
+
+- **Descriptor kanonik end-to-end**: report T1 membawa `descriptor` DEX (`L...;`)
+  di `candidates`, `portability`, dan `app_classes` (Rust; field baru —
+  backward-compatible). Kotlin memetakan `selectionKey` (descriptor Rust bila
+  ada, fallback `fullName` untuk JSON lama). Checkbox top-5 hot-path, top-5
+  portabilitas, dan daftar "Semua kandidat app" memakai key yang sama persis
+  dengan CSV `generateBlueprint`.
+- **Restore aman**: laporan cache hanya dipulihkan bila state masih `Idle`,
+  tidak ada pick berjalan, dan `picked-*.apk` terbaru masih ada di cache;
+  kalau tidak, layar tetap `Idle` (tombol "Pilih APK" tampil). `cachedApkPath`
+  diisi bersamaan dengan state `Result` lewat satu jalur (`onAnalysisSuccess`).
+- **Tombol Scaffold**: `canScaffold(selectedCount, cachedApkPath, blueprintState)`
+  — aktif iff ada class terpilih, APK cache ada, dan tidak sedang `Generating`.
+  Tap → "Menyusun blueprint…" → kartu Ready (ringkasan + "Simpan Blueprint
+  (.zip)") atau kartu Error (Lihat/Salin detail).
+- **Pilih semua (maks 50)**: hanya `AppClassCandidate.selectable` (non-framework,
+  descriptor valid), dedupe, urutan laporan (method terbanyak → nama) →
+  deterministik. Chip "N dipilih" + tombol **Batalkan pilihan** ada di area
+  seleksi (dekat "Pilih semua"); Batalkan pilihan mengosongkan `selectedClasses`
+  + `blueprintState` ke `Idle`, APK dan laporan tetap.
+- **Ganti APK / reset**: tombol **Ganti APK** di header laporan (dan back sistem
+  saat laporan/error tampil) memanggil `reset()`: batalkan job, hapus
+  `cacheDir/rustify/*` (APK cache + zip blueprint), hapus laporan cache,
+  kosongkan pilihan + `blueprintState`, kembali ke state awal layar Rustify
+  dengan tombol "Pilih APK". Ganti APK sengaja reset ke Idle (tidak langsung
+  membuka SAF picker) supaya user melihat state ter-reset dan bisa memilih APK
+  lain. Back sistem saat `Idle`/`Loading` tetap ke Home seperti sebelumnya;
+  panah header ke Home.
+- **Tidak nyangkut**: `generateBlueprint()` memakai token anti-stale + `finally`
+  yang memastikan state tidak bertahan di `Generating` bila native melempar
+  exception; mengubah pilihan saat generate membatalkan hasil lama. Cache zip
+  blueprint dihapus hanya setelah simpan sukses (gagal → bisa langsung coba
+  lagi); "Tutup" kartu hasil mempertahankan pilihan.
+- **Tes Kotlin**: toggle → `selectedClasses` → `canScaffold`; pilih semua ≤50
+  app class (framework/invalid/duplikat disaring); `generateBlueprint` menerima
+  CSV descriptor yang sama dengan `selectedClasses`; error/exception → Error
+  card (bukan `Generating`); Batalkan pilihan; reset APK menghapus berkas cache.
+
 ### Limitasi (jujur)
 
 - Method body kosong; T3 (transpile penuh) belum ada.
@@ -458,8 +507,9 @@ JVM 17:
 | **C** ✅ | FastLog — parser threadtime + ring 100k + filter di Rust, 3 mode (Own/Import/External), paging, benchmark Rust vs Kotlin naive, error card |
 | **D** ✅ | FastLog fixes — Own = logger internal Tinker (tanpa izin), reset state antar mode, External permission-first + filter helper process, error proses terstruktur (kartu error), Import bersih; Rustify T1 polish — exclude/label framework, nama lengkap, tie-break bermakna, skor jujur |
 | **E** ✅ | Rustify T2 — scaffold generator: pilih class → blueprint ZIP (Rust stub crate + kotlin-shell + docs), SAF export `.zip`. T3 transpile belum dikerjakan |
+| **E.1** ✅ | Hotfix T2 — descriptor kanonik di report T1, restore laporan tidak lagi menghapus `cachedApkPath` (tombol "Scaffold Rust" aktif setelah centang), hitungan terpilih + Batalkan pilihan, Ganti APK/back reset laporan + cache, state generate anti-nyangkut |
 
-> Catatan: rev D **tidak** menambah T2/T3, Room, network, atau menaikkan minSdk. Scaffold T2 / transpile T3 belum dikerjakan.
+> Catatan: rev D **tidak** menambah T2/T3, Room, network, atau menaikkan minSdk. Transpile T3 (Rev F) belum dikerjakan.
 
 ## License
 
