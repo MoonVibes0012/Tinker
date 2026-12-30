@@ -591,6 +591,12 @@ fn generate_blueprint_impl(path: &str, classes_csv: &str) -> Result<BlueprintSuc
     push(
         &mut entries,
         &mut file_list,
+        "blueprint/rust/src/classes/mod.rs",
+        render_classes_mod_rs(&generated),
+    );
+    push(
+        &mut entries,
+        &mut file_list,
         "blueprint/rust/src/jni_bridge.rs",
         render_jni_bridge(&generated),
     );
@@ -695,6 +701,7 @@ pub(crate) fn render_class_module(
     );
 
     out.push_str("//! Stub class hasil Rustify T2 (SCAFFOLD — BUKAN transpile penuh).\n");
+    out.push_str("#![allow(unused_variables)]\n\n");
     out.push_str(&format!("//! DEX: {}\n", sanitize_comment(&meta.descriptor)));
     out.push_str(&format!("//! Package: {}\n", sanitize_comment(&meta.package)));
     if let Some(sup) = &meta.superclass {
@@ -738,7 +745,7 @@ pub(crate) fn render_class_module(
                 unknown_types.insert(unknown);
                 unknown_in_method = true;
             }
-            param_parts.push(format!("arg{i}: {}", mapped.rust));
+            param_parts.push(format!("_arg{i}: {}", mapped.rust));
         }
         let ret = if method.ret_desc == "V" || method.ret_desc.is_empty() {
             "()".to_string()
@@ -846,39 +853,45 @@ fn render_lib_rs(generated: &[GeneratedClass]) -> String {
     out
 }
 
-fn render_errors_rs() -> String {
-    r##"//! Helper JSON error untuk JNI bridge blueprint (pola Rev B.1/C/D).
-
-use serde::Serialize;
-
-#[derive(Serialize)]
-pub struct ErrorBody {
-    pub code: String,
-    pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
+fn render_classes_mod_rs(generated: &[GeneratedClass]) -> String {
+    let mut out = String::new();
+    out.push_str("//! Stub class per class terpilih — isi body manual.\n\n");
+    for class in generated {
+        out.push_str(&format!("pub mod {};\n", class.module));
+    }
+    out
 }
 
-#[derive(Serialize)]
-pub struct ErrorEnvelope {
-    pub ok: bool,
-    pub error: ErrorBody,
+fn render_errors_rs() -> String {
+    r#"//! Helper JSON error untuk JNI bridge blueprint (pola Rev B.1/C/D).
+//! Tanpa dependensi serde: escaping manual cukup untuk pesan error.
+
+/// Escape string untuk JSON (aman untuk kutip/backslash/control char).
+pub fn json_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Bangun JSON error `{"ok":false,"error":{...}}` untuk sinyal JNI non-primitif.
 pub fn error_json(code: &str, message: &str) -> String {
-    let envelope = ErrorEnvelope {
-        ok: false,
-        error: ErrorBody {
-            code: code.to_string(),
-            message: message.to_string(),
-            detail: None,
-        },
-    };
-    serde_json::to_string(&envelope)
-        .unwrap_or_else(|_| r#"{"ok":false,"error":{"code":"panic"}}"#.to_string())
+    format!(
+        "{{\"ok\":false,\"error\":{{\"code\":\"{}\",\"message\":\"{}\"}}}}",
+        json_escape(code),
+        json_escape(message)
+    )
 }
-"##
+"#
     .to_string()
 }
 
@@ -948,6 +961,7 @@ fn jni_type(t: &MappedType) -> &'static str {
 /// method bridgeable. Semua dibungkus catch_unwind (panic → default/error JSON).
 fn render_jni_bridge(generated: &[GeneratedClass]) -> String {
     let mut out = String::new();
+    out.push_str("#![allow(unused_variables)]\n#![allow(unused_mut)]\n");
     out.push_str("//! JNI bridge untuk NativeBridge.kt (kotlin-shell).
 ");
     out.push_str("//! nativeHello membuktikan bridge hidup; method class = stub default.
@@ -955,13 +969,9 @@ fn render_jni_bridge(generated: &[GeneratedClass]) -> String {
     out.push_str("//! Semua fn dibungkus catch_unwind: panic tidak menyeberang ke JVM.
 
 ");
-    out.push_str("use jni::objects::{JClass, JString};
-");
-    out.push_str("use jni::sys::{jboolean, jbyte, jchar, jdouble, jfloat, jint, jlong, jshort, jstring};
-");
-    out.push_str("use jni::JNIEnv;
-
-");
+    out.push_str("#[allow(unused_imports)]\nuse jni::objects::{JClass, JString};\n");
+    out.push_str("#[allow(unused_imports)]\nuse jni::sys::{jboolean, jbyte, jchar, jdouble, jfloat, jint, jlong, jshort, jstring};\n");
+    out.push_str("use jni::JNIEnv;\n\n");
 
     out.push_str(r#"/// `NativeBridge.nativeHello(): String` — smoke JNI, selalu "ok".
 #[no_mangle]
