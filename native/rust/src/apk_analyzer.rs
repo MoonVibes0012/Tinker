@@ -85,7 +85,29 @@ pub struct ReportJson {
     pub class_count: u32,
     pub candidates: Vec<CandidateJson>,
     pub portability: Vec<PortabilityJson>,
+    /// Semua class non-framework yang ditemukan (rev E, T2): bahan daftar
+    /// "Semua kandidat app" di UI. Dibatasi [MAX_APP_CLASS_ENTRIES].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub app_classes: Vec<AppClassJson>,
 }
+
+/// Satu class app (non-framework) untuk daftar pilihan T2.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct AppClassJson {
+    /// Descriptor asli `Lcom/foo/Bar;` — format yang dipakai CSV T2.
+    pub descriptor: String,
+    /// Nama lengkap dotted `com.foo.Bar`.
+    pub full_name: String,
+    pub package: String,
+    /// Proksi ukuran logic: jumlah method milik class di `method_ids`.
+    pub method_count: u32,
+    /// `plain` | `android` — heuristik ketergantungan Android.
+    pub category: String,
+}
+
+/// Batas daftar app class pada laporan T1 (UI bisa scroll; batas pemilihan
+/// saat generate dibatasi terpisah oleh `scaffold_gen::MAX_SELECTED_CLASSES`).
+pub const MAX_APP_CLASS_ENTRIES: usize = 200;
 
 #[derive(Serialize)]
 pub struct ErrorPayload {
@@ -286,13 +308,42 @@ fn is_native_lib(name: &str) -> bool {
 /// class_def: (class_type_idx, super_type_idx, source_string_idx, interface_type_idx).
 type ClassDefRow = (u32, u32, Option<u32>, Vec<u16>);
 
-struct DexData {
-    strings: Vec<String>,
+/// Satu baris `proto_ids` (12 byte): shorty_idx, return_type_idx, parameters_off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProtoRow {
+    pub shorty_string_idx: u32,
+    pub return_type_idx: u32,
+    pub parameters_off: u32,
+}
+
+/// Satu baris `method_ids` (8 byte).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MethodIdRow {
+    pub class_idx: u16,
+    pub proto_idx: u16,
+    pub name_idx: u32,
+}
+
+/// Tabel id DEX yang sudah diparing (dipakai T1 dan T2 scaffold generator).
+#[derive(Debug, Default)]
+pub(crate) struct DexData {
+    pub strings: Vec<String>,
     /// type_ids → index ke `strings` (descriptor `Lcom/foo/Bar;`).
-    types: Vec<u32>,
-    /// method_id: (class_type_idx, name_string_idx).
-    methods: Vec<(u16, u32)>,
-    classes: Vec<ClassDefRow>,
+    pub types: Vec<u32>,
+    pub methods: Vec<MethodIdRow>,
+    /// proto_ids (rev E: dibutuhkan T2 untuk signature stub).
+    pub protos: Vec<ProtoRow>,
+    /// type_idx parameter per proto (index sejajar `protos`).
+    pub proto_params: Vec<Vec<u16>>,
+    pub classes: Vec<ClassDefRow>,
+}
+
+impl DexData {
+    /// Descriptor type index → string descriptor, mis. `Lcom/foo/Bar;`.
+    pub(crate) fn descriptor(&self, type_idx: u32) -> Option<&str> {
+        let string_idx = *self.types.get(type_idx as usize)?;
+        self.strings.get(string_idx as usize).map(String::as_str)
+    }
 }
 
 /// Baca u32 little-endian di `off`; `None` kalau di luar batas buffer.
@@ -385,16 +436,52 @@ fn parse_types(b: &[u8], off: u32, count: u32) -> Vec<u32> {
 }
 
 /// `method_ids` = array 8 byte: class_idx u16, proto_idx u16, name_idx u32.
-fn parse_methods(b: &[u8], off: u32, count: u32) -> Vec<(u16, u32)> {
+fn parse_methods(b: &[u8], off: u32, count: u32) -> Vec<MethodIdRow> {
     let (base, n) = table_span(b, off, count, 8);
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let entry = base + 8 * i;
-        let class_idx = u16_at(b, entry).unwrap_or(0);
-        let name_idx = u32_at(b, entry + 4).unwrap_or(0);
-        out.push((class_idx, name_idx));
+        out.push(MethodIdRow {
+            class_idx: u16_at(b, entry).unwrap_or(0),
+            proto_idx: u16_at(b, entry + 2).unwrap_or(0),
+            name_idx: u32_at(b, entry + 4).unwrap_or(0),
+        });
     }
     out
+}
+
+/// `proto_ids` = array 12 byte: shorty_idx u32, return_type_idx u32,
+/// parameters_off u32 (offset `type_list` parameter, 0 = tanpa parameter).
+fn parse_protos(b: &[u8], off: u32, count: u32) -> Vec<ProtoRow> {
+    let (base, n) = table_span(b, off, count, 12);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let entry = base + 12 * i;
+        out.push(ProtoRow {
+            shorty_string_idx: u32_at(b, entry).unwrap_or(0),
+            return_type_idx: u32_at(b, entry + 4).unwrap_or(0),
+            parameters_off: u32_at(b, entry + 8).unwrap_or(0),
+        });
+    }
+    out
+}
+
+/// `type_list` di `off`: u32 size + u16 type_idx per entri → daftar type_idx.
+/// `None` bila offset 0 / di luar batas; dibatasi [MAX_TABLE_ENTRIES] entri.
+pub(crate) fn read_type_list(b: &[u8], off: u32) -> Option<Vec<u16>> {
+    if off == 0 {
+        return None;
+    }
+    let base = off as usize;
+    let count = u32_at(b, base)? as usize;
+    if count > MAX_TABLE_ENTRIES {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count);
+    for j in 0..count {
+        out.push(u16_at(b, base + 4 + 2 * j)?);
+    }
+    Some(out)
 }
 
 /// `class_defs` = array 32 byte; T1 hanya membaca class_idx, superclass_idx,
@@ -470,21 +557,26 @@ fn validate_dex_layout(header: &DexHeader, len: usize) -> Result<(), String> {
 }
 
 fn dex_data(bytes: &[u8], header: &DexHeader) -> DexData {
-    DexData {
+    let mut data = DexData {
         strings: parse_strings(bytes, header.string_ids_off, header.string_ids_size),
         types: parse_types(bytes, header.type_ids_off, header.type_ids_size),
         methods: parse_methods(bytes, header.method_ids_off, header.method_ids_size),
+        protos: parse_protos(bytes, header.proto_ids_off, header.proto_ids_size),
         classes: parse_classes(bytes, header.class_defs_off, header.class_defs_size),
-    }
-}
-
-fn descriptor(data: &DexData, type_idx: u32) -> Option<&str> {
-    let string_idx = *data.types.get(type_idx as usize)?;
-    data.strings.get(string_idx as usize).map(String::as_str)
+        proto_params: Vec::new(),
+    };
+    // Resolusi parameter proto (type_list per proto) dilakukan di sini karena
+    // butuh byte mentah; disimpan sebagai daftar type_idx per proto.
+    data.proto_params = data
+        .protos
+        .iter()
+        .map(|proto| read_type_list(bytes, proto.parameters_off).unwrap_or_default())
+        .collect();
+    data
 }
 
 /// `Lcom/foo/Bar;` → `Bar` (heuristik nama, bukan resolusi paket penuh).
-fn simple_class_name(descriptor: &str) -> String {
+pub(crate) fn simple_class_name(descriptor: &str) -> String {
     let stripped = descriptor.strip_prefix('L').unwrap_or(descriptor);
     let stripped = stripped.strip_suffix(';').unwrap_or(stripped);
     let base = stripped.rsplit('/').next().unwrap_or(stripped);
@@ -494,14 +586,14 @@ fn simple_class_name(descriptor: &str) -> String {
 }
 
 /// `Lcom/foo/Bar;` → `com.foo.Bar` (nama lengkap dotted, termasuk `$` inner).
-fn full_class_name(descriptor: &str) -> String {
+pub(crate) fn full_class_name(descriptor: &str) -> String {
     let stripped = descriptor.strip_prefix('L').unwrap_or(descriptor);
     let stripped = stripped.strip_suffix(';').unwrap_or(stripped);
     stripped.replace('/', ".")
 }
 
 /// `com.foo.Bar` → `com.foo`; class tanpa package → string kosong.
-fn package_of(full_name: &str) -> String {
+pub(crate) fn package_of(full_name: &str) -> String {
     match full_name.rfind('.') {
         Some(idx) => full_name[..idx].to_string(),
         None => String::new(),
@@ -530,7 +622,7 @@ pub const FRAMEWORK_PREFIXES: [&str; 15] = [
 ];
 
 /// True bila nama lengkap class berpackage framework/library.
-fn is_framework_name(full_name: &str) -> bool {
+pub(crate) fn is_framework_name(full_name: &str) -> bool {
     FRAMEWORK_PREFIXES
         .iter()
         .any(|prefix| full_name.starts_with(prefix))
@@ -540,8 +632,9 @@ fn is_framework_name(full_name: &str) -> bool {
 fn method_counts(dexes: &[DexData]) -> BTreeMap<String, u32> {
     let mut counts: BTreeMap<String, u32> = BTreeMap::new();
     for data in dexes {
-        for &(class_type, _name_idx) in &data.methods {
-            if let Some(desc) = descriptor(data, class_type as u32) {
+        for row in &data.methods {
+            let class_type = row.class_idx;
+            if let Some(desc) = data.descriptor(class_type as u32) {
                 *counts.entry(desc.to_string()).or_insert(0) += 1;
             }
         }
@@ -563,8 +656,10 @@ fn build_candidates(dexes: &[DexData]) -> Vec<CandidateJson> {
     let mut rows: Vec<(String, String, String, u32)> = Vec::new();
 
     for data in dexes {
-        for &(class_type, name_idx) in &data.methods {
-            let Some(class_desc) = descriptor(data, class_type as u32) else {
+        for row in &data.methods {
+            let class_type = row.class_idx;
+            let name_idx = row.name_idx;
+            let Some(class_desc) = data.descriptor(class_type as u32) else {
                 continue;
             };
             let Some(method) = data.strings.get(name_idx as usize) else {
@@ -659,7 +754,7 @@ fn build_portability(dexes: &[DexData]) -> Vec<PortabilityJson> {
 
     for data in dexes {
         for &(class_idx, super_idx, _source, ref interfaces) in &data.classes {
-            let Some(desc) = descriptor(data, class_idx) else {
+            let Some(desc) = data.descriptor(class_idx) else {
                 continue;
             };
             if !seen.insert(desc.to_string()) {
@@ -700,12 +795,12 @@ fn build_portability(dexes: &[DexData]) -> Vec<PortabilityJson> {
                     }
                 }
             }
-            if descriptor(data, super_idx).is_some_and(|s| s.starts_with("Landroid/")) {
+            if data.descriptor(super_idx).is_some_and(|s| s.starts_with("Landroid/")) {
                 penalty += 35;
                 notes.push("extends android.*".to_string());
             }
             let android_iface = interfaces.iter().any(|&t| {
-                descriptor(data, t as u32).is_some_and(|s| s.starts_with("Landroid/"))
+                data.descriptor(u32::from(t)).is_some_and(|s| s.starts_with("Landroid/"))
             });
             if android_iface {
                 penalty += 15;
@@ -792,7 +887,21 @@ fn read_bounded<R: Read>(mut reader: R, declared_size: u64, max: u64) -> Result<
     Ok(buf)
 }
 
-fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
+/// Hasil pemuatan APK: nama berkas + tabel id DEX + statistik ringkas.
+/// Dipakai T1 ([analyze_apk_impl]) dan T2 (`scaffold_gen::load_apk_tables`).
+pub(crate) struct LoadedApk {
+    pub file_name: String,
+    pub file_size_bytes: u64,
+    pub dexes: Vec<DexInfoJson>,
+    pub dex_tables: Vec<DexData>,
+    pub dex_total: u64,
+    pub class_count: u32,
+    pub native_libs: Vec<String>,
+    pub native_total: u64,
+}
+
+/// Buka APK dan paring semua id-table DEX (dipakai ulang T1 + T2).
+pub(crate) fn load_apk(path: &str) -> Result<LoadedApk, AnalyzeError> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err(AnalyzeError::EmptyPath);
@@ -881,24 +990,81 @@ fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
         });
     }
 
-    let candidates = build_candidates(&dex_tables);
-    let portability = build_portability(&dex_tables);
+    Ok(LoadedApk {
+        file_name,
+        file_size_bytes: meta.len(),
+        dexes,
+        dex_tables,
+        dex_total,
+        class_count,
+        native_libs,
+        native_total,
+    })
+}
+
+fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
+    let loaded = load_apk(path)?;
+    let candidates = build_candidates(&loaded.dex_tables);
+    let portability = build_portability(&loaded.dex_tables);
+    let app_classes = build_app_classes(&loaded.dex_tables);
 
     Ok(ReportJson {
         ok: true,
         error: None,
-        file_name,
-        file_size_bytes: meta.len(),
-        dex_count: dexes.len() as u32,
-        dex_total_size_bytes: dex_total,
-        dexes,
-        native_lib_count: native_libs.len() as u32,
-        native_total_size_bytes: native_total,
-        native_libs,
-        class_count,
+        file_name: loaded.file_name,
+        file_size_bytes: loaded.file_size_bytes,
+        dex_count: loaded.dexes.len() as u32,
+        dex_total_size_bytes: loaded.dex_total,
+        dexes: loaded.dexes,
+        native_lib_count: loaded.native_libs.len() as u32,
+        native_total_size_bytes: loaded.native_total,
+        native_libs: loaded.native_libs,
+        class_count: loaded.class_count,
         candidates,
         portability,
+        app_classes,
     })
+}
+
+/// Semua class non-framework di id-table (dedup lintas dex), diurut jumlah
+/// method → nama. Framework DILUARAN (UI menampilkan top-5 dengan label).
+pub(crate) fn build_app_classes(dexes: &[DexData]) -> Vec<AppClassJson> {
+    let counts = method_counts(dexes);
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut rows: Vec<(AppClassJson, u32)> = Vec::new();
+    for data in dexes {
+        for &(class_idx, super_idx, _source, ref interfaces) in &data.classes {
+            let Some(desc) = data.descriptor(class_idx) else {
+                continue;
+            };
+            if !seen.insert(desc.to_string()) {
+                continue;
+            }
+            let full_name = full_class_name(desc);
+            if is_framework_name(&full_name) {
+                continue;
+            }
+            let simple = simple_class_name(desc);
+            let android_dependent = ANDROID_NAME_HINTS.iter().any(|hint| simple.contains(*hint))
+                || data.descriptor(super_idx).is_some_and(|s| s.starts_with("Landroid/"))
+                || interfaces.iter().any(|&t| {
+                    data.descriptor(u32::from(t)).is_some_and(|s| s.starts_with("Landroid/"))
+                });
+            rows.push((
+                AppClassJson {
+                    descriptor: desc.to_string(),
+                    package: package_of(&full_name),
+                    full_name,
+                    method_count: counts.get(desc).copied().unwrap_or(0),
+                    category: if android_dependent { "android" } else { "plain" }.to_string(),
+                },
+                counts.get(desc).copied().unwrap_or(0),
+            ));
+        }
+    }
+    rows.sort_by(|(a, ma), (b, mb)| mb.cmp(ma).then_with(|| a.full_name.cmp(&b.full_name)));
+    rows.truncate(MAX_APP_CLASS_ENTRIES);
+    rows.into_iter().map(|(entry, _)| entry).collect()
 }
 
 // ── Tes fixture (host) ──────────────────────────────────────────────────────
@@ -1191,8 +1357,9 @@ mod tests {
         let data = DexData {
             strings: vec!["Lcom/example/Loader;".to_string(), "loadConfig".to_string()],
             types: vec![0],
-            methods: vec![(0u16, 1u32)],
+            methods: vec![MethodIdRow { class_idx: 0u16, proto_idx: 0, name_idx:  1u32 }],
             classes: vec![],
+            ..DexData::default()
         };
         let out = build_candidates(&[data]);
         assert_eq!(out.len(), 1);
@@ -1211,6 +1378,7 @@ mod tests {
             types: vec![0, 1],
             methods: vec![],
             classes: vec![(0u32, 1u32, None, vec![])],
+            ..DexData::default()
         };
         let plain = DexData {
             strings: vec![
@@ -1220,6 +1388,7 @@ mod tests {
             types: vec![0, 1],
             methods: vec![],
             classes: vec![(0u32, 1u32, None, vec![])],
+            ..DexData::default()
         };
         let out = build_portability(&[activity, plain]);
         let plain_score = out
@@ -1269,8 +1438,9 @@ mod tests {
                 "computeTotal".to_string(),
             ],
             types: vec![0, 1, 2],
-            methods: vec![(0u16, 3u32), (1, 4), (2, 5)],
+            methods: vec![MethodIdRow { class_idx: 0u16, proto_idx: 0, name_idx:  3u32 }, MethodIdRow { class_idx: 1, proto_idx: 0, name_idx:  4 }, MethodIdRow { class_idx: 2, proto_idx: 0, name_idx:  5 }],
             classes: Vec::new(),
+            ..DexData::default()
         };
         data.classes = class_rows(data.types.len() as u32);
 
@@ -1313,6 +1483,7 @@ mod tests {
             types: vec![0, 1],
             methods: vec![],
             classes: Vec::new(),
+            ..DexData::default()
         };
         data.classes = class_rows(data.types.len() as u32);
         let portability = build_portability(&[data]);
@@ -1336,8 +1507,9 @@ mod tests {
                 "helperThree".to_string(),
             ],
             types: vec![0, 1],
-            methods: vec![(0u16, 2u32), (0, 4), (0, 5), (0, 6), (1, 3)],
+            methods: vec![MethodIdRow { class_idx: 0u16, proto_idx: 0, name_idx:  2u32 }, MethodIdRow { class_idx: 0, proto_idx: 0, name_idx:  4 }, MethodIdRow { class_idx: 0, proto_idx: 0, name_idx:  5 }, MethodIdRow { class_idx: 0, proto_idx: 0, name_idx:  6 }, MethodIdRow { class_idx: 1, proto_idx: 0, name_idx:  3 }],
             classes: Vec::new(),
+            ..DexData::default()
         };
         data.classes = class_rows(data.types.len() as u32);
 
