@@ -280,7 +280,7 @@ fn generates_valid_zip_with_expected_structure() {
     assert!(cargo.contains("panic = \"unwind\""));
 
     let stub = read_entry(zip_path, "blueprint/rust/src/classes/com_example_calc.rs");
-    assert!(stub.contains("pub fn calc_total(arg0: i32) -> i32"));
+    assert!(stub.contains("pub fn calc_total(_arg0: i32) -> i32"));
     assert!(stub.contains("pub fn reset() -> ()"));
     assert!(stub.contains("DEX: Lcom/example/Calc;"));
     assert!(!stub.contains("todo!()"));
