@@ -111,14 +111,6 @@ pub(crate) fn collect_class_index(dexes: &[DexData]) -> BTreeMap<String, ClassMe
             if name.is_empty() || name == "<init>" || name == "<clinit>" {
                 continue;
             }
-            let dbg = std::env::var("TINKER_DEBUG").is_ok();
-            if dbg {
-                eprintln!("[dbg] class={desc} proto_idx={} protos={}", row.proto_idx, data.protos.len());
-                if let Some(p) = data.protos.get(row.proto_idx as usize) {
-                    eprintln!("[dbg]   shorty_idx={} ret_idx={} params_off={} proto_params={:?}", p.shorty_string_idx, p.return_type_idx, p.parameters_off, data.proto_params.get(row.proto_idx as usize));
-                    eprintln!("[dbg]   shorty={:?} ret={:?} types={:?} strings={:?}", data.strings.get(p.shorty_string_idx as usize), data.descriptor(p.return_type_idx), data.types, data.strings);
-                }
-            }
             let (shorty, ret_desc, param_descs, proto_known) = match data.protos.get(row.proto_idx as usize) {
                 Some(proto) => {
                     let shorty = data
