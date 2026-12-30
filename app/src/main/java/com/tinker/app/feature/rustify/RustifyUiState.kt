@@ -1,5 +1,6 @@
 package com.tinker.app.feature.rustify
 
+import com.tinker.app.data.apk.BlueprintSummary
 import com.tinker.app.domain.model.ApkReport
 
 /**
@@ -7,17 +8,36 @@ import com.tinker.app.domain.model.ApkReport
  *
  * - [Idle] belum ada APK dipilih
  * - [Loading] menyalin berkas + menjalankan analisis native
- * - [Result] laporan T1 siap dirender
+ * - [Result] laporan T1 siap dirender (+ path APK cache untuk T2)
  * - [Error] kode machine-readable + pesan user-readable + [Error.detailJson]
  *   (JSON lengkap yang bisa dilihat/disalin user langsung dari HP tanpa adb)
  */
 sealed interface RustifyUiState {
     data object Idle : RustifyUiState
     data object Loading : RustifyUiState
-    data class Result(val report: ApkReport) : RustifyUiState
+    data class Result(
+        val report: ApkReport,
+        /** Path APK di cache internal — dipakai T2 generateBlueprint (rev E). */
+        val cachedApkPath: String? = null,
+    ) : RustifyUiState
     data class Error(
         val code: String,
         val message: String,
         val detailJson: String? = null,
     ) : RustifyUiState
+}
+
+/**
+ * State generator blueprint T2 (rev E). Terpisah dari [RustifyUiState] supaya
+ * laporan T1 tetap tampil saat generate berjalan.
+ */
+sealed interface BlueprintState {
+    data object Idle : BlueprintState
+    data object Generating : BlueprintState
+    data class Ready(val summary: BlueprintSummary) : BlueprintState
+    data class Error(
+        val code: String,
+        val message: String,
+        val detailJson: String? = null,
+    ) : BlueprintState
 }

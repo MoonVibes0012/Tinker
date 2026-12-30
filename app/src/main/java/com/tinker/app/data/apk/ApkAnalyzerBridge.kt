@@ -1,6 +1,7 @@
 package com.tinker.app.data.apk
 
 import com.tinker.app.TinkerNative
+import com.tinker.app.domain.model.AppClassCandidate
 import com.tinker.app.domain.model.ApkReport
 import com.tinker.app.domain.model.DexInfo
 import com.tinker.app.domain.model.HotCandidate
@@ -101,6 +102,16 @@ object ApkAnalyzerBridge {
                 category = o.optString("category"),
             )
         }
+        // Field rev E opsional: laporan lama tanpa app_classes tetap aman.
+        val appClasses = jsonArray(root.optJSONArray("app_classes")).map { o ->
+            AppClassCandidate(
+                descriptor = o.optString("descriptor"),
+                fullName = o.optString("full_name"),
+                packageName = o.optString("package"),
+                methodCount = o.optInt("method_count"),
+                category = o.optString("category"),
+            )
+        }
         val nativeLibs = buildList {
             val arr = root.optJSONArray("native_libs") ?: return@buildList
             for (i in 0 until arr.length()) add(arr.optString(i))
@@ -119,6 +130,7 @@ object ApkAnalyzerBridge {
                 classCount = root.optInt("class_count"),
                 candidates = candidates,
                 portability = portability,
+                appClasses = appClasses,
                 rawJson = raw,
             ),
         )

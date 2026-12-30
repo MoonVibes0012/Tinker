@@ -129,6 +129,17 @@ object ApkPicker {
         }
     }
 
+    /** Tulis isi [file] ke URI hasil `ACTION_CREATE_DOCUMENT`. IO dispatcher. */
+    suspend fun writeFile(context: Context, uri: Uri, file: File): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri).use { output ->
+                    requireNotNull(output) { "stream output dari URI kosong" }
+                    file.inputStream().use { input -> input.copyTo(output) }
+                }
+            }
+        }
+
     /** Tulis JSON laporan ke URI hasil `ACTION_CREATE_DOCUMENT`. IO dispatcher. */
     suspend fun writeJson(context: Context, uri: Uri, json: String): Result<Unit> =
         withContext(Dispatchers.IO) {

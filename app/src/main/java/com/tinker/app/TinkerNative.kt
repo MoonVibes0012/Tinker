@@ -17,6 +17,16 @@ object TinkerNative {
     /** Path absolut berkas APK di cache internal → JSON laporan T1. */
     external fun analyzeApk(path: String): String
 
+    // ── Rustify T2 (rev E) — Scaffold Generator ─────────────────────────────
+
+    /**
+     * Generate blueprint ZIP dari APK + daftar class terpilih.
+     * [classesCsv]: descriptor class dipisah newline (bukan ';').
+     * Return JSON: sukses {"ok":true,"zip_path",...};
+     * gagal {"ok":false,"code","message","detail","location"}.
+     */
+    external fun generateBlueprint(path: String, classesCsv: String): String
+
     // ── FastLog (rev C) — semua return String JSON ─────────────────────────
 
     /** Mulai sesi live proses sendiri (reset buffer, source=own). */

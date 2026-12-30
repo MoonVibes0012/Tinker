@@ -57,6 +57,20 @@ data class PortabilityEntry(
         }
 }
 
+/** Satu class app (non-framework) untuk daftar pilihan blueprint T2 (rev E). */
+data class AppClassCandidate(
+    /** Descriptor asli `Lcom/foo/Bar;` — format CSV generateBlueprint. */
+    val descriptor: String = "",
+    val fullName: String = "",
+    val packageName: String = "",
+    val methodCount: Int = 0,
+    /** `plain` | `android` — heuristik ketergantungan Android. */
+    val category: String = "",
+) {
+    /** Nama lengkap untuk UI; fallback descriptor. */
+    val displayName: String get() = fullName.ifEmpty { descriptor }
+}
+
 /**
  * Laporan analisis APK — Rustify T1 (rev B).
  *
@@ -75,6 +89,8 @@ data class ApkReport(
     val classCount: Int = 0,
     val candidates: List<HotCandidate> = emptyList(),
     val portability: List<PortabilityEntry> = emptyList(),
+    /** Semua class app non-framework (rev E, T2) — bahan daftar pilihan. */
+    val appClasses: List<AppClassCandidate> = emptyList(),
     /** JSON mentah dari native — dipakai untuk Export JSON. */
     val rawJson: String = "",
 

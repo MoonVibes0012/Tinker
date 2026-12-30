@@ -13,6 +13,7 @@ object RustifyErrorDetail {
 
     const val STAGE_COPY = "copy"
     const val STAGE_ANALYZE = "analyze"
+    const val STAGE_GENERATE = "generate"
 
     fun build(
         code: String,

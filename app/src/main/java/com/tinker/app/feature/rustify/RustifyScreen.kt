@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tinker.app.R
 import com.tinker.app.data.apk.ApkPicker
+import com.tinker.app.data.apk.BlueprintSummary
 import com.tinker.app.domain.model.ApkReport
 import com.tinker.app.domain.model.HotCandidate
 import com.tinker.app.domain.model.PortabilityEntry
@@ -62,7 +65,10 @@ fun RustifyScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val selectedClasses by viewModel.selectedClasses.collectAsStateWithLifecycle()
+    val blueprintState by viewModel.blueprintState.collectAsStateWithLifecycle()
     var exportMessage by remember { mutableStateOf<String?>(null) }
+    var selectionNotice by remember { mutableStateOf<String?>(null) }
 
     val pickApkLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -76,6 +82,16 @@ fun RustifyScreen(
         if (uri != null) {
             viewModel.exportJson(uri, context, report.rawJson) { ok ->
                 exportMessage = if (ok) "JSON tersimpan." else "Gagal menyimpan JSON — coba lagi."
+            }
+        }
+    }
+
+    val blueprintLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.saveBlueprintZip(uri, context) { ok ->
+                exportMessage = if (ok) "Blueprint .zip tersimpan." else "Gagal menyimpan blueprint — coba lagi."
             }
         }
     }
@@ -135,8 +151,27 @@ fun RustifyScreen(
 
             is RustifyUiState.Result -> ResultContent(
                 report = current.report,
-                exportMessage = exportMessage,
+                cachedApkPath = current.cachedApkPath,
+                selectedClasses = selectedClasses,
+                blueprintState = blueprintState,
+                selectionNotice = selectionNotice,
                 onExport = { exportLauncher.launch("tinker-apk-report.json") },
+                onToggle = { key ->
+                    selectionNotice =
+                        if (viewModel.toggleClass(key)) null else "Maksimal 50 class per generate."
+                },
+                onSelectAllApp = {
+                    viewModel.selectAllAppClasses(current.report.appClasses.map { it.descriptor })
+                    selectionNotice = null
+                },
+                onGenerate = viewModel::generateBlueprint,
+                onSaveZip = {
+                    val report = (state as? RustifyUiState.Result)?.report
+                    val base = (report?.fileName ?: "apk").removeSuffix(".apk")
+                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    blueprintLauncher.launch("tinker-blueprint-$base-${System.currentTimeMillis()}.zip")
+                },
+                onDismissBlueprint = viewModel::resetBlueprint,
             )
         }
     }
@@ -270,8 +305,16 @@ private fun ErrorContent(
 @Composable
 private fun ResultContent(
     report: ApkReport,
-    exportMessage: String?,
+    cachedApkPath: String?,
+    selectedClasses: Set<String>,
+    blueprintState: BlueprintState,
+    selectionNotice: String?,
     onExport: () -> Unit,
+    onToggle: (String) -> Unit,
+    onSelectAllApp: () -> Unit,
+    onGenerate: () -> Unit,
+    onSaveZip: () -> Unit,
+    onDismissBlueprint: () -> Unit,
 ) {
     TCard(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -302,7 +345,16 @@ private fun ResultContent(
             )
         }
     } else {
-        report.candidates.forEach { CandidateRow(it) }
+        report.candidates.forEach { candidate ->
+            CandidateRow(
+                candidate,
+                selected = selectedClasses.contains(
+                    candidate.descriptorKey(),
+                ),
+                enabled = !candidate.isFramework,
+                onToggle = { onToggle(candidate.descriptorKey()) },
+            )
+        }
     }
 
     Spacer(Modifier.height(Spacing.lg))
@@ -317,21 +369,103 @@ private fun ResultContent(
             )
         }
     } else {
-        report.portability.forEach { PortabilityRow(it) }
+        report.portability.forEach { entry ->
+            PortabilityRow(
+                entry,
+                selected = selectedClasses.contains(entry.descriptorKey()),
+                enabled = !entry.isFramework,
+                onToggle = { onToggle(entry.descriptorKey()) },
+            )
+        }
+    }
+
+    Spacer(Modifier.height(Spacing.lg))
+    SectionLabel("Semua kandidat app (${report.appClasses.size}) — pilih untuk blueprint")
+    Spacer(Modifier.height(Spacing.xs))
+    if (report.appClasses.isEmpty()) {
+        TCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Tidak ada class app non-framework terbaca di APK ini.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    } else {
+        TButton(
+            text = "Pilih semua (maks 50)",
+            onClick = onSelectAllApp,
+            variant = TButtonVariant.Ghost,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(Spacing.xs))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 320.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            report.appClasses.forEach { appClass ->
+                AppClassRow(
+                    appClass = appClass,
+                    selected = selectedClasses.contains(appClass.descriptor),
+                    onToggle = { onToggle(appClass.descriptor) },
+                )
+            }
+        }
+    }
+
+    Spacer(Modifier.height(Spacing.lg))
+    when (blueprintState) {
+        BlueprintState.Idle -> {}
+        BlueprintState.Generating -> TCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Menyusun blueprint…",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        is BlueprintState.Ready -> BlueprintReadyCard(
+            summary = blueprintState.summary,
+            onSaveZip = onSaveZip,
+            onDismiss = onDismissBlueprint,
+        )
+        is BlueprintState.Error -> BlueprintErrorCard(
+            code = blueprintState.code,
+            message = blueprintState.message,
+            detailJson = blueprintState.detailJson,
+            onDismiss = onDismissBlueprint,
+        )
     }
 
     Spacer(Modifier.height(Spacing.lg))
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         TButton(
-            text = "Scaffold Rust · rev C",
-            onClick = {},
-            enabled = false,
+            text = "Scaffold Rust",
+            onClick = onGenerate,
+            enabled = selectedClasses.isNotEmpty() && cachedApkPath != null &&
+                blueprintState != BlueprintState.Generating,
             modifier = Modifier.weight(1f),
         )
         TButton(
             text = "Export JSON",
             onClick = onExport,
             modifier = Modifier.weight(1f),
+        )
+    }
+    if (!selectionNotice.isNullOrEmpty()) {
+        Spacer(Modifier.height(Spacing.xs))
+        Text(
+            text = selectionNotice,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    if (cachedApkPath == null && selectedClasses.isEmpty()) {
+        Spacer(Modifier.height(Spacing.xs))
+        Text(
+            text = "Pilih ulang APK untuk mengaktifkan Scaffold Rust (blueprint perlu berkas asli).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     if (!exportMessage.isNullOrEmpty()) {
@@ -408,10 +542,34 @@ private fun SectionLabel(text: String) {
     )
 }
 
+/** Key pilihan untuk HotCandidate: descriptor bila ada, else normalisasi dotted. */
+private fun HotCandidate.descriptorKey(): String =
+    if (packageName.isNotEmpty()) "L${fullName.replace('.', '/')};"
+    else "L${className};"
+
+/** Key pilihan untuk PortabilityEntry (pola sama). */
+private fun PortabilityEntry.descriptorKey(): String =
+    if (fullName.contains('.')) "L${fullName.replace('.', '/')};"
+    else "L${className};"
+
 @Composable
-private fun CandidateRow(candidate: HotCandidate) {
+private fun CandidateRow(
+    candidate: HotCandidate,
+    selected: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+) {
     TCard(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = selected && enabled,
+                onCheckedChange = if (enabled) {
+                    { _ -> onToggle() }
+                } else {
+                    null
+                },
+                enabled = enabled,
+            )
             Column(Modifier.weight(1f)) {
                 Text(
                     text = candidate.displayName,
@@ -453,9 +611,23 @@ private fun CandidateRow(candidate: HotCandidate) {
 }
 
 @Composable
-private fun PortabilityRow(entry: PortabilityEntry) {
+private fun PortabilityRow(
+    entry: PortabilityEntry,
+    selected: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+) {
     TCard(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = selected && enabled,
+                onCheckedChange = if (enabled) {
+                    { _ -> onToggle() }
+                } else {
+                    null
+                },
+                enabled = enabled,
+            )
             Column(Modifier.weight(1f)) {
                 Text(
                     text = entry.displayName,
@@ -499,6 +671,156 @@ private fun PortabilityRow(entry: PortabilityEntry) {
         )
     }
     Spacer(Modifier.height(Spacing.xs))
+}
+
+@Composable
+private fun AppClassRow(
+    appClass: com.tinker.app.domain.model.AppClassCandidate,
+    selected: Boolean,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = selected, onCheckedChange = { _ -> onToggle() })
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = appClass.displayName,
+                style = TinkerMonoStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${appClass.methodCount} method · ${appClass.category}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BlueprintReadyCard(
+    summary: BlueprintSummary,
+    onSaveZip: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    TCard(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "Blueprint siap",
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.height(Spacing.xs))
+        Text(
+            text = "${summary.classesIncluded} class · ${summary.methodsStubbed} method di-stub " +
+                "· ${summary.files.size} file (stub, bukan transpile)",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (summary.warnings.isNotEmpty()) {
+            Spacer(Modifier.height(Spacing.xs))
+            Text(
+                text = "Peringatan:\n" + summary.warnings.take(5)
+                    .joinToString("\n") { "• $it" } +
+                    if (summary.warnings.size > 5) "\n• +${summary.warnings.size - 5} lainnya" else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (summary.unknownTypes.isNotEmpty()) {
+            Spacer(Modifier.height(Spacing.xs))
+            Text(
+                text = "Tipe tidak dikenal → jobject: " +
+                    summary.unknownTypes.take(5).joinToString(", "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(Spacing.sm))
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            TButton(
+                text = "Simpan Blueprint (.zip)",
+                onClick = onSaveZip,
+                modifier = Modifier.weight(1f),
+            )
+            TButton(
+                text = "Tutup",
+                onClick = onDismiss,
+                variant = TButtonVariant.Ghost,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BlueprintErrorCard(
+    code: String,
+    message: String,
+    detailJson: String?,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var showDetail by remember(code, detailJson) { mutableStateOf(false) }
+    var copied by remember(code, detailJson) { mutableStateOf(false) }
+    val title = when (code) {
+        "no_selection" -> "Belum ada class dipilih"
+        "too_many_classes" -> "Terlalu banyak class"
+        "invalid_apk" -> "APK tidak valid"
+        "unknown_class" -> "Class tidak ditemukan"
+        "generate_failed" -> "Generate gagal"
+        "zip_too_large" -> "Blueprint terlalu besar"
+        "panic" -> "Generate gagal di native"
+        else -> "Generate blueprint gagal"
+    }
+    TCard(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.error,
+        )
+        Spacer(Modifier.height(Spacing.xs))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (!detailJson.isNullOrBlank()) {
+            Spacer(Modifier.height(Spacing.sm))
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                TButton(
+                    text = if (showDetail) "Sembunyikan detail" else "Lihat detail",
+                    onClick = { showDetail = !showDetail },
+                    variant = TButtonVariant.Ghost,
+                    modifier = Modifier.weight(1f),
+                )
+                TButton(
+                    text = if (copied) "Tersalin" else "Salin detail",
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("tinker-blueprint-error", detailJson))
+                        copied = true
+                        Toast.makeText(context, "Detail error disalin ke clipboard", Toast.LENGTH_SHORT).show()
+                    },
+                    variant = TButtonVariant.Ghost,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (showDetail) {
+                Spacer(Modifier.height(Spacing.sm))
+                Text(
+                    text = detailJson,
+                    style = TinkerMonoStyle,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        Spacer(Modifier.height(Spacing.md))
+        TButton(text = "Tutup", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+    }
 }
 
 private fun formatBytes(bytes: Long): String = when {
