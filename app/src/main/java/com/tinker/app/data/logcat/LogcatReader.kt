@@ -6,6 +6,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -35,65 +37,101 @@ object LogcatReader {
     fun logcatCommand(pid: Int): List<String> =
         listOf("logcat", "-v", "threadtime", "--pid=$pid")
 
-    /** Jalankan logcat untuk PID tertentu (stdout + stderr digabung). */
+    /**
+     * Jalankan logcat untuk PID tertentu. stdout = log (di-ingest), stderr =
+     * diagnostik proses (ditampung [StderrBuffer], TIDAK pernah masuk daftar
+     * log — rev D).
+     */
     fun startLogcat(pid: Int): Process =
-        ProcessBuilder(logcatCommand(pid))
-            .redirectErrorStream(true)
-            .start()
+        ProcessBuilder(logcatCommand(pid)).start()
+
+    /** Penampung stderr proses logcat, dibatasi [maxChars] (bukan log). */
+    class StderrBuffer(private val maxChars: Int = 8192) {
+        private val sb = StringBuilder()
+
+        @Synchronized
+        fun append(line: String) {
+            if (sb.length >= maxChars) return
+            val room = maxChars - sb.length
+            sb.append(if (line.length > room) line.substring(0, room) else line)
+            sb.append('\n')
+        }
+
+        @Synchronized
+        fun text(): String = sb.toString().trim()
+    }
 
     /**
      * Pompa stdout proses ke [onBatch] dalam batch baris.
      *
      * Batch dikirim bila: sudah 32 baris, atau ≥50 ms sejak flush terakhir,
      * atau tidak ada data siap di buffer (`reader.ready() == false`) supaya
-     * log yang jarang tetap tampil cepat. Baris pesan logcat sendiri
-     * (`logcat: ...`, `Permission Denial`) tidak di-ingest — dilaporkan ke
-     * [onProcessMessage] agar UI bisa menampilkan banner, bukan log palsu.
-     *
-     * Selama coroutine aktif, fungsi ini memblokir di `readLine()` (IO).
-     * Hentikan dengan `process.destroy()` → stream EOF.
+     * log yang jarang tetap tampil cepat. Baris diagnostik logcat sendiri
+     * (`logcat: ...`, `Permission Denial`, `read: unexpected EOF!`) dan baris
+     * batas buffer (`--------- beginning of ...`) tidak di-ingest — diagnostik
+     * dilaporkan ke [onProcessMessage] (ditampung untuk kartu error), bukan
+     * log palsu di daftar. stderr dibaca terpisah ke [stderr] bila diberikan.
      */
     suspend fun pump(
         process: Process,
         onBatch: suspend (String) -> Unit,
         onProcessMessage: suspend (String) -> Unit = {},
+        stderr: StderrBuffer? = null,
     ) = withContext(Dispatchers.IO) {
-        val reader = process.inputStream.bufferedReader(Charsets.UTF_8)
-        val batch = StringBuilder()
-        var batchLines = 0
-        var lastFlushNs = System.nanoTime()
-        try {
-            while (true) {
-                val line = reader.readLine() ?: break
-                if (isLogcatProcessMessage(line)) {
-                    if (batch.isNotEmpty()) {
+        coroutineScope {
+            if (stderr != null) {
+                launch {
+                    runCatching {
+                        process.errorStream.bufferedReader(Charsets.UTF_8).use { err ->
+                            while (true) {
+                                val line = err.readLine() ?: break
+                                stderr.append(line)
+                            }
+                        }
+                    }
+                }
+            }
+            val reader = process.inputStream.bufferedReader(Charsets.UTF_8)
+            val batch = StringBuilder()
+            var batchLines = 0
+            var lastFlushNs = System.nanoTime()
+            try {
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (isBufferBoundary(line)) continue
+                    if (isLogcatProcessMessage(line)) {
+                        if (batch.isNotEmpty()) {
+                            val chunk = batch.toString()
+                            batch.setLength(0)
+                            batchLines = 0
+                            onBatch(chunk)
+                        }
+                        onProcessMessage(line.trim())
+                        continue
+                    }
+                    if (batch.isNotEmpty()) batch.append('\n')
+                    batch.append(line)
+                    batchLines++
+                    val now = System.nanoTime()
+                    val due = batchLines >= 32 || now - lastFlushNs >= 50_000_000L || !reader.ready()
+                    if (due && batch.isNotEmpty()) {
                         val chunk = batch.toString()
                         batch.setLength(0)
                         batchLines = 0
+                        lastFlushNs = now
                         onBatch(chunk)
                     }
-                    onProcessMessage(line.trim())
-                    continue
                 }
-                if (batch.isNotEmpty()) batch.append('\n')
-                batch.append(line)
-                batchLines++
-                val now = System.nanoTime()
-                val due = batchLines >= 32 || now - lastFlushNs >= 50_000_000L || !reader.ready()
-                if (due && batch.isNotEmpty()) {
-                    val chunk = batch.toString()
-                    batch.setLength(0)
-                    batchLines = 0
-                    lastFlushNs = now
-                    onBatch(chunk)
-                }
+                if (batch.isNotEmpty()) onBatch(batch.toString())
+            } catch (e: IOException) {
+                // Stream ditutup saat stop / proses mati — bukan error fatal.
+                if (batch.isNotEmpty()) runCatching { onBatch(batch.toString()) }
             }
-            if (batch.isNotEmpty()) onBatch(batch.toString())
-        } catch (e: IOException) {
-            // Stream ditutup saat stop / proses mati — bukan error fatal.
-            if (batch.isNotEmpty()) runCatching { onBatch(batch.toString()) }
         }
     }
+
+    /** Baris penanda batas buffer logcat (`--------- beginning of main`) — bukan log. */
+    internal fun isBufferBoundary(line: String): Boolean = line.trim().startsWith("--------- ")
 
     /** Baris diagnostik logcat (bukan log): jangan disimpan sebagai log. */
     internal fun isLogcatProcessMessage(line: String): Boolean {
@@ -101,7 +139,8 @@ object LogcatReader {
         return t.startsWith("logcat: ") ||
             t.contains("Permission Denial") ||
             t.contains("requires android.permission.READ_LOGS") ||
-            t.contains("not allowed to read")
+            t.contains("not allowed to read") ||
+            t.contains("read: unexpected EOF")
     }
 
     /** Hentikan proses dengan aman (destroy + tunggu singkat). */

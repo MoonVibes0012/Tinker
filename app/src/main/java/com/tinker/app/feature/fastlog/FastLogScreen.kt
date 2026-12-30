@@ -378,20 +378,7 @@ private fun ErrorCard(error: FastLogError, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var showDetail by remember(error.detailJson) { mutableStateOf(false) }
     var copied by remember(error.detailJson) { mutableStateOf(false) }
-    val title = when (error.code) {
-        "copy_failed" -> "Gagal menyalin berkas"
-        "empty_file" -> "Berkas kosong"
-        "file_too_large" -> "Berkas terlalu besar"
-        "not_text" -> "Bukan berkas teks"
-        "unreadable" -> "Tidak bisa baca berkas"
-        "empty_path" -> "Path kosong"
-        "invalid_pid" -> "PID tidak valid"
-        "panic" -> "FastLog gagal di native"
-        "native_unavailable" -> "Native tidak tersedia"
-        "bad_json" -> "Respons native tidak valid"
-        "spawn_failed" -> "Gagal menjalankan logcat"
-        else -> "FastLog gagal"
-    }
+    val title = FastLogErrorTitles.title(error.code)
     TCard(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = title,

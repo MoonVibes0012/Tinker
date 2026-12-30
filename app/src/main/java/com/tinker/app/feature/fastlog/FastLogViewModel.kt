@@ -193,16 +193,9 @@ class FastLogViewModel(
             _uiState.update { st ->
                 st.copy(
                     phase = FastLogPhase.Idle,
-                    error = FastLogError(
-                        code = "spawn_failed",
-                        message = "Tidak bisa menjalankan logcat: ${t.message ?: t.javaClass.simpleName}",
-                        detailJson = FastLogErrorDetail.build(
-                            code = "spawn_failed",
-                            message = "ProcessBuilder logcat gagal.",
-                            detail = "${t.javaClass.name}: ${t.message ?: "unknown"}",
-                            context = "logcat -v threadtime --pid=$pid",
-                            stage = "spawn",
-                        ),
+                    error = LogcatProcessErrors.spawnFailed(
+                        context = "logcat -v threadtime --pid=$pid",
+                        detail = "${t.javaClass.name}: ${t.message ?: "unknown"}",
                     ),
                 )
             }
@@ -229,6 +222,8 @@ class FastLogViewModel(
     }
 
     private suspend fun runPump(process: java.lang.Process) {
+        val stderr = LogcatReader.StderrBuffer()
+        val diagnostics = StringBuilder()
         var failure: String? = null
         var manual = false
         try {
@@ -239,18 +234,11 @@ class FastLogViewModel(
                     if (res is LogcatResult.Error) failure = "${res.code}: ${res.message}"
                 },
                 onProcessMessage = { message ->
-                    _uiState.update { st ->
-                        st.copy(
-                            notice = if (message.contains("Permission", ignoreCase = true) ||
-                                message.contains("READ_LOGS")
-                            ) {
-                                ExternalBanner.TEXT
-                            } else {
-                                message
-                            },
-                        )
-                    }
+                    // Diagnostik proses (permission/EOF) — bukan log; dipakai
+                    // untuk mengklasifikasi error saat proses berhenti.
+                    if (diagnostics.length < 4096) diagnostics.append(message).append('\n')
                 },
+                stderr = stderr,
             )
         } catch (c: CancellationException) {
             manual = true
@@ -262,7 +250,7 @@ class FastLogViewModel(
                 val exit = withContext(ioDispatcher) {
                     runCatching { process.waitFor() }.getOrDefault(-1)
                 }
-                finishLive(process, exit, failure)
+                finishLive(process, exit, stderr.text(), diagnostics.toString(), failure)
             }
         }
     }
@@ -338,7 +326,13 @@ class FastLogViewModel(
         }
     }
 
-    private suspend fun finishLive(process: java.lang.Process, exit: Int, failure: String?) {
+    private suspend fun finishLive(
+        process: java.lang.Process,
+        exit: Int,
+        stderr: String,
+        diagnostics: String,
+        failure: String?,
+    ) {
         if (activeProcess !== process) return
         activeProcess = null
         pollJob?.cancel()
@@ -349,17 +343,48 @@ class FastLogViewModel(
         val res = withContext(defaultDispatcher) { bridge.stop() }
         val stats = (res as? LogcatResult.Success)?.data
         if (_uiState.value.phase != FastLogPhase.Streaming) return
-        _uiState.update { st ->
-            st.copy(
-                phase = FastLogPhase.Idle,
-                stats = stats ?: st.stats,
-                notice = when {
-                    st.notice == ExternalBanner.TEXT -> st.notice
-                    failure != null -> "Proses logcat berhenti: $failure"
-                    exit != 0 -> "logcat berhenti (exit $exit)."
-                    else -> st.notice
-                },
+
+        val st = _uiState.value
+        val context = LogcatReader.logcatCommand(st.stats.sourcePid ?: -1).joinToString(" ")
+        val err: FastLogError? = when {
+            failure != null -> FastLogError(
+                code = failure.substringBefore(':').ifBlank { "logcat_exit" },
+                message = "FastLog gagal saat memproses output logcat: $failure",
+                detailJson = FastLogErrorDetail.build(
+                    code = failure.substringBefore(':').ifBlank { "logcat_exit" },
+                    message = failure,
+                    detail = failure,
+                    context = context,
+                    stage = "ingest",
+                ),
             )
+
+            else -> LogcatProcessErrors.classify(
+                exit = exit,
+                stderr = stderr,
+                diagnostics = diagnostics,
+                context = context,
+                external = st.mode == FastLogMode.External,
+            )
+        }
+
+        if (err != null) {
+            // Error terstruktur → kartu error; daftar log tidak pernah diisi
+            // baris stderr/"logcat berhenti".
+            val readLogsMissing = err.code == LogcatProcessErrors.CODE_READ_LOGS_REQUIRED
+            _uiState.update { s ->
+                s.copy(
+                    phase = FastLogPhase.Error,
+                    stats = stats ?: s.stats,
+                    error = err,
+                    readLogsGranted = if (readLogsMissing) false else s.readLogsGranted,
+                    notice = if (readLogsMissing) ExternalBanner.TEXT else s.notice,
+                )
+            }
+        } else {
+            _uiState.update { s ->
+                s.copy(phase = FastLogPhase.Idle, stats = stats ?: s.stats)
+            }
         }
     }
 

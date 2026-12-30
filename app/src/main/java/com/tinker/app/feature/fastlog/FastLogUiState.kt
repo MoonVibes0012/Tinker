@@ -157,6 +157,27 @@ object FastLogTransitions {
     }
 }
 
+/** Judul kartu error per kode machine-readable (dipakai ErrorCard, diuji JVM). */
+object FastLogErrorTitles {
+    fun title(code: String): String = when (code) {
+        "copy_failed" -> "Gagal menyalin berkas"
+        "empty_file" -> "Berkas kosong"
+        "file_too_large" -> "Berkas terlalu besar"
+        "not_text" -> "Bukan berkas teks"
+        "unreadable" -> "Tidak bisa baca berkas"
+        "empty_path" -> "Path kosong"
+        "invalid_pid" -> "PID tidak valid"
+        "panic" -> "FastLog gagal di native"
+        "native_unavailable" -> "Native tidak tersedia"
+        "bad_json" -> "Respons native tidak valid"
+        "spawn_failed" -> "Gagal menjalankan logcat"
+        LogcatProcessErrors.CODE_LOGCAT_SPAWN_FAILED -> "Gagal menjalankan logcat"
+        LogcatProcessErrors.CODE_LOGCAT_EXIT -> "Proses logcat berhenti"
+        LogcatProcessErrors.CODE_READ_LOGS_REQUIRED -> "Izin READ_LOGS diperlukan"
+        else -> "FastLog gagal"
+    }
+}
+
 /** Pembentuk JSON detail error FastLog (bisa disalin/di-screenshot dari HP). */
 object FastLogErrorDetail {
     fun build(
