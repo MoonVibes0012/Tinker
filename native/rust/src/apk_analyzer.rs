@@ -783,36 +783,12 @@ fn build_portability(dexes: &[DexData]) -> Vec<PortabilityJson> {
                 continue;
             }
 
-            let mut penalty: u32 = 0;
-            let mut notes: Vec<String> = Vec::new();
-
-            for hint in ANDROID_NAME_HINTS {
-                if simple.contains(hint) {
-                    let tag = hint.to_lowercase();
-                    if !notes.contains(&tag) {
-                        penalty += 18;
-                        notes.push(tag);
-                    }
-                }
-            }
-            if data.descriptor(super_idx).is_some_and(|s| s.starts_with("Landroid/")) {
-                penalty += 35;
-                notes.push("extends android.*".to_string());
-            }
-            let android_iface = interfaces.iter().any(|&t| {
-                data.descriptor(u32::from(t)).is_some_and(|s| s.starts_with("Landroid/"))
-            });
-            if android_iface {
-                penalty += 15;
-                notes.push("implements android.*".to_string());
-            }
-
-            let score = 100u32.saturating_sub(penalty.min(100)) as u8;
-            let (category, note) = if notes.is_empty() {
-                ("plain", "plain logic class — kandidat portabel".to_string())
-            } else {
-                ("android", format!("Android-dependent: {}", notes.join(", ")))
-            };
+            let super_desc = data.descriptor(super_idx);
+            let iface_descs: Vec<&str> = interfaces
+                .iter()
+                .filter_map(|&t| data.descriptor(u32::from(t)))
+                .collect();
+            let (score, category, note) = portability_eval(&simple, super_desc, &iface_descs);
             rows.push((
                 PortabilityJson {
                     class_name: simple,
@@ -1024,6 +1000,44 @@ fn analyze_apk_impl(path: &str) -> Result<ReportJson, AnalyzeError> {
         portability,
         app_classes,
     })
+}
+
+/// Evaluasi portabilitas satu class (rev E: dipakai ulang T2 untuk komentar
+/// skor di stub). Aturan sama dengan [build_portability]: penalti nama hint
+/// Android (18/hint), superclass `Landroid/` (35), interface `Landroid/` (15).
+pub(crate) fn portability_eval(
+    simple_name: &str,
+    super_desc: Option<&str>,
+    iface_descs: &[&str],
+) -> (u8, &'static str, String) {
+    let mut penalty: u32 = 0;
+    let mut notes: Vec<String> = Vec::new();
+    for hint in ANDROID_NAME_HINTS {
+        if simple_name.contains(hint) {
+            let tag = hint.to_lowercase();
+            if !notes.contains(&tag) {
+                penalty += 18;
+                notes.push(tag);
+            }
+        }
+    }
+    if super_desc.is_some_and(|s| s.starts_with("Landroid/")) {
+        penalty += 35;
+        notes.push("extends android.*".to_string());
+    }
+    if iface_descs
+        .iter()
+        .any(|s| s.starts_with("Landroid/"))
+    {
+        penalty += 15;
+        notes.push("implements android.*".to_string());
+    }
+    let score = 100u32.saturating_sub(penalty.min(100)) as u8;
+    if notes.is_empty() {
+        (score, "plain", "plain logic class — kandidat portabel".to_string())
+    } else {
+        (score, "android", format!("Android-dependent: {}", notes.join(", ")))
+    }
 }
 
 /// Semua class non-framework di id-table (dedup lintas dex), diurut jumlah
