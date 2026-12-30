@@ -1639,6 +1639,74 @@ mod tests {
     }
 
     #[test]
+    fn import_over_5000_lines_pages_latest_then_older() {
+        // File 6000 baris: window terbaru 5000, lalu "Muat lebih lama" 1000.
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        let mut bytes = String::new();
+        for i in 1..=6000u32 {
+            bytes.push_str(&format!("12-30 10:00:00.001 100 1 I Tag : baris-{i}\n"));
+        }
+        let path = write_temp("paging", bytes.as_bytes());
+        let imported = log_import(path.to_str().unwrap());
+        assert!(imported.contains("\"ok\":true"), "import: {imported}");
+        assert!(imported.contains("\"lines\":6000"));
+        assert!(imported.contains("\"source\":\"import\""));
+        assert!(imported.contains("\"malformed\":0"));
+
+        let last_seq = 6000u64;
+        let from_latest = last_seq.saturating_sub(5000);
+        let window = log_poll_batch(from_latest as i64, 5000);
+        let value: serde_json::Value = serde_json::from_str(&window).expect("JSON valid");
+        let entries = value["entries"].as_array().expect("entries");
+        assert_eq!(entries.len(), 5000);
+        assert_eq!(entries[0]["seq"], 1001);
+        assert_eq!(entries[0]["message"], "baris-1001");
+        assert_eq!(entries[4999]["message"], "baris-6000");
+        assert_eq!(value["has_more"], false);
+
+        // "Muat lebih lama": persis seperti `loadOlder` Kotlin —
+        // from = max(0, firstSeq-1-5000) = 0, limit 5000 → seq 1..5000,
+        // lalu `FastLogWindow.prependOlder` menyaring seq < firstSeq (1001)
+        // sehingga tersisa 1000 baris lama (1..1000).
+        let older_from = 1001u64.saturating_sub(1).saturating_sub(5000);
+        assert_eq!(older_from, 0);
+        let older = log_poll_batch(older_from as i64, 5000);
+        let older_value: serde_json::Value = serde_json::from_str(&older).expect("JSON valid");
+        let older_entries = older_value["entries"].as_array().expect("entries");
+        assert_eq!(older_entries.len(), 5000);
+        assert_eq!(older_entries[0]["seq"], 1);
+        let before: Vec<&serde_json::Value> = older_entries
+            .iter()
+            .filter(|e| e["seq"].as_u64().unwrap_or(0) < 1001)
+            .collect();
+        assert_eq!(before.len(), 1000);
+        assert_eq!(before[0]["message"], "baris-1");
+        assert_eq!(before[999]["message"], "baris-1000");
+
+        let _ = fs::remove_file(path);
+        log_clear();
+        log_set_filter(0, -1, "");
+    }
+
+    #[test]
+    fn failed_import_keeps_previous_buffer_untouched() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        log_start_own();
+        log_ingest("12-30 10:00:00.001 100 1 I T : tetap-ada\n");
+        let before = log_stats();
+
+        let path = write_temp("binimport", &[0x7f, b'E', b'L', b'F', 0, 1, 2, 3]);
+        let failed = log_import(path.to_str().unwrap());
+        assert!(failed.contains("\"ok\":false"), "harus gagal: {failed}");
+        assert!(failed.contains("not_text"));
+        assert_eq!(log_stats(), before, "import gagal tidak boleh mengubah buffer");
+
+        let _ = fs::remove_file(path);
+        log_clear();
+        log_set_filter(0, -1, "");
+    }
+
+    #[test]
     fn benchmark_smoke_with_fixture() {
         let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sample_logcat.txt");
         let out = log_benchmark_import(fixture, 5.0);

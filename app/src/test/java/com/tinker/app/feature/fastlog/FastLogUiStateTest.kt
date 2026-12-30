@@ -198,4 +198,16 @@ class FastLogUiStateTest {
             ),
         )
     }
+
+    @Test
+    fun `import window of 5000 can prepend 1000 older entries in order`() {
+        val latest = (1001L..6000L).map(::entry)
+        val older = (1L..1000L).map(::entry)
+        val merged = FastLogWindow.prependOlder(latest, older)
+        assertEquals(6000, merged.size)
+        assertEquals(1L, merged.first().seq)
+        assertEquals(6000L, merged.last().seq)
+        assertEquals((1L..6000L).toList(), merged.map { it.seq })
+        assertTrue(merged.size <= FastLogWindow.UI_MAX)
+    }
 }

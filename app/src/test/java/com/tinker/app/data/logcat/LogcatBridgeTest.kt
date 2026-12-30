@@ -1,5 +1,6 @@
 package com.tinker.app.data.logcat
 
+import com.tinker.app.feature.fastlog.FastLogErrorTitles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -89,5 +90,19 @@ class LogcatBridgeTest {
         assertEquals(0.31, bench.kotlinMs, 0.0001)
         assertEquals("kotlin", bench.winner)
         assertEquals(409L, bench.lines)
+    }
+
+    @Test
+    fun `import error envelopes map not_text and empty_file cleanly`() {
+        val notText = """{"ok":false,"error":{"code":"not_text","message":"Berkas bukan teks (mengandung byte NUL) — dump logcat harus .txt.","context":"logImport: /cache/fastlog/import-1.txt"}}"""
+        val e1 = LogcatBridge.parseEnvelope(notText, "logImport") { LogcatBridge.parseImportEnvelope(it) } as LogcatResult.Error
+        assertEquals("not_text", e1.code)
+        assertEquals("logImport: /cache/fastlog/import-1.txt", e1.context)
+        assertEquals("Bukan berkas teks", FastLogErrorTitles.title(e1.code))
+
+        val empty = """{"ok":false,"error":{"code":"empty_file","message":"Berkas kosong (0 byte) — tidak ada baris untuk diimpor."}}"""
+        val e2 = LogcatBridge.parseEnvelope(empty, "logImport") { LogcatBridge.parseImportEnvelope(it) } as LogcatResult.Error
+        assertEquals("empty_file", e2.code)
+        assertEquals("Berkas kosong", FastLogErrorTitles.title(e2.code))
     }
 }
