@@ -141,12 +141,20 @@ class FastLogViewModel(
     }
 
     private suspend fun startExternal(rawPid: String) {
+        // 1) Izin dulu: jangan pernah validasi PID sebelum READ_LOGS terbukti ada.
         val granted = withContext(ioDispatcher) { LogcatReader.probeReadLogs() }
-        _uiState.update { it.copy(readLogsGranted = granted) }
         if (!granted) {
-            _uiState.update { it.copy(notice = ExternalBanner.TEXT) }
+            _uiState.update { it.copy(readLogsGranted = false, notice = ExternalBanner.TEXT, error = null) }
             return
         }
+        val processes = if (_uiState.value.processes.isEmpty()) {
+            withContext(ioDispatcher) { LogcatReader.listProcesses() }
+        } else {
+            _uiState.value.processes
+        }
+        _uiState.update { it.copy(readLogsGranted = true, processes = processes, notice = null) }
+
+        // 2) Baru validasi PID setelah izin ada.
         val pid = rawPid.trim().toIntOrNull()
         if (pid == null || pid <= 0) {
             _uiState.update { st ->

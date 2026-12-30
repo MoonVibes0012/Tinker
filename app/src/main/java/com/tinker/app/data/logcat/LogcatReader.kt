@@ -118,8 +118,10 @@ object LogcatReader {
     /**
      * Deteksi apakah READ_LOGS efektif di-grant: jalankan
      * `logcat -d -v threadtime -t 1`; dianggap granted hanya bila exit 0,
-     * ada output non-kosong, dan tidak ada pesan penolakan izin. Konservatif:
-     * output kosong → belum granted. (Heuristik, bukan jaminan API.)
+     * tidak ada pesan penolakan izin, dan output memuat **minimal satu baris
+     * threadtime valid** (`MM-DD HH:MM:SS.mmm ...`). Baris batas buffer
+     * (`--------- beginning of main`) saja TIDAK cukup — itu sumber false
+     * positive di rev C. Konservatif: output kosong/boundary saja → belum granted.
      */
     suspend fun probeReadLogs(): Boolean = withContext(Dispatchers.IO) {
         runCatching {
@@ -137,9 +139,15 @@ object LogcatReader {
                 output.contains("Permission denied") ||
                 output.contains("requires android.permission.READ_LOGS") ||
                 output.contains("not allowed to read")
-            exit == 0 && !denied && output.isNotBlank()
+            exit == 0 && !denied && hasThreadtimeLine(output)
         }.getOrDefault(false)
     }
+
+    private val THREADTIME_PREFIX = Regex("^\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3} ")
+
+    /** True bila [output] memuat minimal satu baris log threadtime yang valid. */
+    internal fun hasThreadtimeLine(output: String): Boolean =
+        output.lineSequence().any { THREADTIME_PREFIX.containsMatchIn(it.trim()) }
 
     // ── M3: daftar proses (opsional) ────────────────────────────────────────
 
@@ -168,6 +176,8 @@ object LogcatReader {
     /**
      * Parser toleran output `ps -A`: PID = kolom pertama (atau kedua bila
      * kolom pertama USER, format toybox Android), nama = kolom terakhir.
+     * Helper process (`ps`, `sh`, `logcat`, `logcatd`) dibuang — bukan target
+     * app yang berguna (rev D).
      */
     internal fun parsePsOutput(output: String, limit: Int = 60): List<ProcessInfo> {
         val out = ArrayList<ProcessInfo>()
@@ -179,12 +189,17 @@ object LogcatReader {
             val pid = parts[0].toIntOrNull() ?: parts.getOrNull(1)?.toIntOrNull() ?: continue
             if (pid <= 0) continue
             val name = parts.last()
-            if (name == "NAME") continue
+            if (name == "NAME" || isHelperProcess(name)) continue
             out.add(ProcessInfo(pid, name))
             if (out.size >= limit) break
         }
         return out
     }
+
+    /** Proses helper shell/logcat — tidak ditampilkan di daftar "Proses terbaca". */
+    internal fun isHelperProcess(name: String): Boolean = name in HELPER_PROCESS_NAMES
+
+    private val HELPER_PROCESS_NAMES = setOf("ps", "sh", "logcat", "logcatd")
 
     // ── M2: SAF import dump ─────────────────────────────────────────────────
 

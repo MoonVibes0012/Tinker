@@ -88,4 +88,32 @@ class LogcatReaderTest {
         assertEquals("hello world", entries[0].message)
         assertEquals("garbage", entries[1].raw)
     }
+
+    @Test
+    fun `ps output parser drops ps sh logcat helper processes`() {
+        val out = """
+            USER PID PPID VSZ RSS WCHAN ADDR S NAME
+            u0_a123 4120 301 123 456 0 0 S com.tinker.app
+            u0_a123 10341 301 123 456 0 0 R ps
+            u0_a123 10342 301 123 456 0 0 S sh
+            u0_a123 10343 301 123 456 0 0 S logcat
+            u0_a123 10344 301 123 456 0 0 S logcatd
+            u0_a124 5300 301 123 456 0 0 S com.android.chrome
+        """.trimIndent()
+        val list = LogcatReader.parsePsOutput(out, limit = 10)
+        assertEquals(listOf("com.tinker.app", "com.android.chrome"), list.map { it.name })
+        assertTrue(list.none { it.name == "ps" || it.name == "sh" || it.name == "logcat" })
+    }
+
+    @Test
+    fun `probe requires a real threadtime line not just buffer boundary`() {
+        assertFalse(LogcatReader.hasThreadtimeLine(""))
+        assertFalse(LogcatReader.hasThreadtimeLine("--------- beginning of main\n"))
+        assertFalse(LogcatReader.hasThreadtimeLine("logcat: Permission denied"))
+        assertTrue(
+            LogcatReader.hasThreadtimeLine(
+                "--------- beginning of main\n12-30 10:22:37.450 11860 11860 I Tinker  : halo\n",
+            ),
+        )
+    }
 }

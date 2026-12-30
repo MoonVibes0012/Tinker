@@ -487,8 +487,9 @@ private fun Controls(
                 if (streaming) {
                     TButton(text = "Stop", onClick = onStop, modifier = Modifier.weight(1f))
                 } else {
-                    val canStart = !state.busy &&
-                        (state.mode == FastLogMode.Own || state.readLogsGranted == true)
+                    // Mulai selalu bisa ditekan: External akan cek izin dulu lalu
+                    // menampilkan banner izin (bukan invalid_pid) bila belum grant.
+                    val canStart = !state.busy
                     TButton(
                         text = "Mulai",
                         onClick = onStart,
@@ -618,7 +619,7 @@ private fun EmptyState(state: FastLogUiState) {
         FastLogMode.External -> if (state.readLogsGranted == true) {
             "Isi PID app lain lalu tekan Mulai."
         } else {
-            "Live log app lain butuh READ_LOGS — lihat banner di atas, atau pakai Import Dump."
+            "Tekan Mulai untuk cek izin READ_LOGS — belum grant? banner izin muncul, atau pakai Import Dump."
         }
     }
     TCard(modifier = Modifier.fillMaxWidth()) {
