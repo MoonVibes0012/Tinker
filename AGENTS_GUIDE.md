@@ -152,6 +152,52 @@ Setelah tiap push, lapor 1–2 kalimat: `Pushed [scope] message — CI: X`.
 - **Warna level** adalah palet lokal `feature/fastlog/FastLogColors.kt`
   (I = biru lembut `#4A7FB5`) — `core/ui/theme` tidak diubah.
 
+## Catatan rev D (FastLog fixes + Rustify T1 polish)
+
+- **Own = Opsi 1 (logger internal)**: `core/log/TinkerLog.kt` memformat baris
+  threadtime → ring 400 baris + sink; `data/logcat/TinkerLogPump.kt` mem-batch
+  (≤32 baris / 40 ms, `ScheduledExecutorService` 1 thread daemon) → `logIngest`.
+  Own **tidak pernah** menjalankan `logcat`. Jangan tambahkan `logcat` ke Own.
+- **Event TinkerLog**: lifecycle (TinkerApp/MainActivity), navigasi
+  (`TinkerNav` LaunchedEffect), Rustify (pilih APK, mulai, sukses/gagal +
+  durasi), FastLog (start/stop, import, benchmark, error, clear). Jangan log
+  isi log/teks user atau data sensitif.
+- **stderr ≠ log**: `LogcatReader.startLogcat` tidak lagi `redirectErrorStream`;
+  `pump()` membaca stderr ke `StderrBuffer` (≤8 KiB) dan diagnostik stdout ke
+  `onProcessMessage`; keduanya hanya untuk `LogcatProcessErrors.classify`.
+  Baris batas buffer (`--------- beginning of ...`) dilewati di live pump
+  (bukan di parser impor — fixture test menghitungnya sebagai malformed).
+- **Kode error proses**: `read_logs_required` (penanda izin, atau External
+  exit≠0 + `unexpected EOF`), `logcat_exit` (exit≠0 lain), `logcat_spawn_failed`
+  (spawn gagal). Judul kartu di `FastLogErrorTitles.title(code)`.
+- **Probe izin ketat**: `LogcatReader.hasThreadtimeLine()` — output
+  `--------- beginning of main` saja BUKAN granted (false positive rev C).
+- **Isolasi mode**: `FastLogTransitions.selectMode()` (murni) me-reset entries,
+  hasOlder, stats, error, notice, benchmark, lastMs, filter, subtitle;
+  ViewModel juga menghentikan sesi + `bridge.clear()` + `setFilter(ALL)` dan
+  memakai `epoch` untuk membuang hasil import yang telat. Footer memakai
+  `FastLogTransitions.footerSource(state)` → own/external/import/idle.
+- **External permission-first**: `startExternal` probe izin dulu → banner bila
+  belum grant (tanpa `invalid_pid`) → baru validasi PID. Tombol Mulai tidak
+  lagi di-disable karena izin. `parsePsOutput` membuang `ps`, `sh`, `logcat`,
+  `logcatd`.
+- **Import bersih**: `onDumpPicked` reset layar + `bridge.clear()` sebelum
+  `importDump`; gagal import tidak menyisakan log mode lain. "Muat lebih lama"
+  tetap `pollBatch(max(0, firstSeq-1-5000), 5000)` lalu `prependOlder` menyaring
+  `seq < firstSeq` (diuji 6000 baris → 1000 lama).
+- **Rustify rev D**: `FRAMEWORK_PREFIXES` (15 prefix) di `apk_analyzer.rs`;
+  portabilitas framework = skor 0 + `category=framework` + note
+  "framework/library — bukan kode app"; kandidat framework ditahan ≤30.
+  Tie-break: skor ↓ → non-framework dulu → jumlah method class ↓ → nama
+  method/nama lengkap ↑. JSON menambah `package`, `full_name`, `is_framework`
+  (+ `category` untuk portability); Kotlin fallback aman untuk JSON lama.
+- **Tes rev D**: `LogcatProcessErrorsTest`, `TinkerLogTest`, `TinkerLogPumpTest`,
+  `FastLogUiStateTest` (transisi/footer), `LogcatReaderTest` (filter ps,
+  hasThreadtimeLine), `LogcatBridgeTest` (envelope not_text/empty_file),
+  `ApkAnalyzerBridgeTest` (JSON rev D + backward-compat), Rust
+  `apk_analyzer::tests` (framework/tie-break/JSON) & `log_parser::tests`
+  (TinkerLog roundtrip, paging 6000 baris, import gagal tidak merusak buffer).
+
 ## Dokumen pendamping
 
 - `KNOWLEDGE_GRAPH.md` — peta komponen, edge, ADR, dan batas (snapshot 29 Des 2026).

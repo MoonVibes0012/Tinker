@@ -5,15 +5,14 @@
 Personal productivity Android app — **offline-first**, tanpa backend, tanpa login, tanpa analytics.
 Dua fitur: **Rustify** (analisis APK → blueprint Rust) dan **FastLog** (logcat viewer Rust-accelerated).
 
-> **Status: rev C — FastLog aktif.** Viewer logcat Rust-accelerated: Own live + Import dump `.txt` + External PID (butuh grant `READ_LOGS` via adb).
-> Rustify T1 (rev B.1) tetap seperti semula. Uji di HP terbuka untuk user.
+> **Status: rev D — FastLog fixes + Rustify T1 polish.** Own = log internal Tinker (tanpa izin, selalu jalan) · Import dump `.txt` · External PID (butuh grant `READ_LOGS` via adb). Rustify top-5 memprioritaskan kandidat app, menampilkan nama lengkap, dan melabeli framework/library.
 
 ## What
 
 - **Design system** — token warna paper/ink/accent/mint, tipografi Fraunces + Inter + JetBrains Mono, radius & spacing 4dp
 - **Home** — wordmark "Tinker", subtitle "oprek app-mu", 2 kartu fitur, gear → Settings
-- **Rustify T1** — pilih APK via SAF (mime APK), analisis offline di Rust, laporan: stat 2×2, top-5 kandidat hot-path, top-5 skor portabilitas, Export JSON
-- **FastLog** — 3 mode: Own live (pid sendiri, tanpa izin) · Import dump `.txt` via SAF (ring 100k, filter Rust); External PID app lain (butuh grant `READ_LOGS` via adb — jujur lewat banner); filter level/pid/search, footer statistik, benchmark Rust vs Kotlin naive, kartu error dengan detail JSON
+- **Rustify T1** — pilih APK via SAF (mime APK), analisis offline di Rust, laporan: stat 2×2, top-5 kandidat hot-path, top-5 skor portabilitas (nama lengkap + label framework/library, kandidat app diprioritaskan), Export JSON
+- **FastLog** — 3 mode: Own = log internal Tinker (tanpa izin, selalu jalan) · Import dump `.txt` via SAF (ring 100k, filter Rust) · External PID app lain (butuh grant `READ_LOGS` via adb — cek izin dulu, banner jelas); filter level/pid/search, footer statistik per mode, benchmark Rust vs Kotlin naive, kartu error terstruktur dengan detail JSON
 - **Settings** — 4 grup: Appearance, FastLog, Rustify, About (nilai dari DataStore)
 - **Icons** — Sparkle adaptive icon + monochrome layer (themed icon Android 13+)
 - **Splash** — Sparkle di atas `paper` (core-splashscreen, fallback API 26–30)
@@ -41,7 +40,8 @@ Dua fitur: **Rustify** (analisis APK → blueprint Rust) dan **FastLog** (logcat
 │       │   ├── core/util/               # Result, DispatcherProvider
 │       │   ├── core/di/                 # AppModule (manual constructor DI)
 │       │   ├── data/apk/                # ApkAnalyzerBridge (JSON), ApkPicker (SAF)
-│       │   ├── data/logcat/             # LogcatBridge (JSON batch), LogcatReader (ProcessBuilder own/external, SAF import, probe READ_LOGS)
+│       │   ├── core/log/                # TinkerLog (logger internal mode Own)
+│       │   ├── data/logcat/             # LogcatBridge (JSON batch), LogcatReader (ProcessBuilder external, SAF import, probe READ_LOGS), TinkerLogPump
 │       │   ├── data/prefs/               # PrefsStore (DataStore)
 │       │   ├── feature/home/            # HomeScreen, HomeViewModel, HomeUiState
 │       │   ├── feature/rustify/         # RustifyScreen, ViewModel, UiState (T1)
@@ -90,7 +90,7 @@ cp target/aarch64-linux-android/release/libtinker_native.so ../../app/src/main/j
 ### CI (cara utama build APK)
 
 Push ke `main` → GitHub Actions menjalankan `unit-test`, `build-native`, `build-apk`.
-Artifact **`tinker-revC-debug-apk`** bisa di-download dari halaman run Actions
+Artifact **`tinker-revD-debug-apk`** bisa di-download dari halaman run Actions
 (APK debug ±10 MB — Compose debug dex + 3 variable font; release/R8 belum diaktifkan).
 
 ### Install APK
@@ -137,6 +137,36 @@ tanpa izin storage legacy (grant URI per-berkas).
 - −35 bila superclass berdeskriptor `Landroid/...`.
 - −15 bila mengimplementasikan interface `Landroid/...`.
 - Skor akhir = `100 − min(total penalti, 100)`.
+
+### Pembaruan rev D — heuristik lebih jujur
+
+**Prefix framework/library yang dikecualikan** (class dengan package ini bukan
+kandidat logic app):
+
+`android.`, `androidx.`, `java.`, `javax.`, `kotlin.`, `kotlinx.`, `dalvik.`,
+`org.jetbrains.`, `com.google.android.`, `com.android.`, `sun.`,
+`org.xmlpull.`, `org.xml.`, `org.json.`, `org.apache.`
+
+- **Portabilitas**: class framework/library → `score = 0`, `category =
+  "framework"`, `note = "framework/library — bukan kode app"` (tidak pernah
+  100/100). Class non-framework → rumus lama (`100 − penalti`); `category =
+  "plain"` bila tanpa penalti, `"android"` bila ada penalti.
+- **Hot-path**: kandidat framework hanya muncul bila lolos ambang ≥ 40, lalu
+  skornya ditahan **≤ 30** dan `reason` diawali `framework/library · ...`,
+  sehingga kandidat app selalu di atasnya.
+- **Tie-break bermakna** (bukan alfabetis murni): skor ↓ → kandidat app
+  sebelum framework → **jumlah method class** (dari `method_ids`) ↓ → nama
+  method / nama lengkap ↑ (tie-break terakhir).
+- **Field JSON baru (opsional, backward-compatible)**: `package`, `full_name`,
+  `is_framework` di `candidates` dan `portability`; plus `category` (`plain` |
+  `android` | `framework`) di `portability`. Kotlin mem-parse dengan default
+  aman: `full_name` kosong → fallback `class_name`, `is_framework` → `false`,
+  `category` → `""`.
+- **UI**: top-5 menampilkan nama lengkap (`com.example.app.Calc`, wrap/ellipsis
+  maks 2 baris) + baris sekunder package; chip `framework/library` /
+  `Android-dependent` / `app`.
+- **Limitasi tetap**: masih heuristik nama + tabel DEX — bukan call graph,
+  bukan bytecode, bukan resolusi superclass lintas-dex.
 
 ### Batasan jujur (T1)
 
@@ -200,20 +230,25 @@ path cache, tahap) — cukup screenshot/clipboard dari HP, tanpa `adb logcat`.
   (validasi > 0 byte, batas 512 MiB), cache lama dibersihkan, file cache
   dihapus di `finally` setelah analisis.
 
-## FastLog (rev C)
+## FastLog (rev D)
 
 Viewer logcat **Rust-accelerated**, 100% offline. Tiga mode dengan batasan
 permission yang jujur:
 
 | Mode | Sumber | Izin | Selalu jalan? |
 |------|--------|------|----------------|
-| **Own** (default) | `logcat -v threadtime --pid=<pid sendiri>` | — | ✅ |
+| **Own** (default) | logger internal `TinkerLog` (threadtime) → `logIngest` | — | ✅ |
 | **Import** | dump `.txt` via SAF (≤256 MiB) | — (SAF per-berkas) | ✅ |
 | **External** | `logcat -v threadtime --pid=<pid app lain>` | `READ_LOGS` (grant adb) | ⚠️ hanya setelah grant |
 
-`READ_LOGS` berlevel `signature|privileged|development`: app third-party
-**tidak bisa** membacanya lewat dialog izin biasa. Tanpa grant, mode External
-hanya menampilkan banner (bukan data palsu, bukan crash):
+**Jujur soal READ_LOGS (rev D)**: di Android modern `logcat` — baik untuk PID
+sendiri maupun PID app lain — butuh `READ_LOGS`. Tanpa grant, `logd` menutup
+koneksi dan `logcat` keluar dengan `exit 1` + `read: unexpected EOF!`. Karena
+itu **Own tidak lagi memanggil `logcat`**: Own menampilkan log internal Tinker
+(0 izin, selalu jalan). `READ_LOGS` berlevel
+`signature|privileged|development`: app third-party **tidak bisa**
+membacanya lewat dialog izin biasa. Tanpa grant, mode External hanya
+menampilkan banner (bukan data palsu, bukan crash):
 
 ```
 Live log app lain butuh READ_LOGS. Grant via adb:
@@ -223,7 +258,17 @@ adb shell pm grant com.tinker.app android.permission.READ_LOGS
 
 Grant hanya untuk build debug/development dan hilang saat uninstall. Tombol
 **Cek ulang izin** menjalankan ulang deteksi (`logcat -d -v threadtime -t 1`);
-deteksi ini heuristik (exit 0 + output non-kosong + tanpa pesan penolakan).
+deteksi ini heuristik **konservatif**: dianggap granted hanya bila exit 0,
+tanpa pesan penolakan, dan output memuat minimal satu baris threadtime valid
+(`MM-DD HH:MM:SS.mmm ...`). Baris batas buffer
+(`--------- beginning of main`) saja tidak cukup — itu sumber false positive
+rev C.
+
+Urutan mode External (rev D): **cek izin dulu** → belum grant tampilkan banner
+izin (tombol Cek ulang izin / Import Dump), `invalid_pid` tidak pernah muncul
+sebelum izin ada → baru validasi PID → baru jalankan `logcat`. Tombol Mulai
+selalu bisa ditekan; daftar "Proses terbaca" membuang helper process `ps`,
+`sh`, `logcat`, `logcatd` dan menampilkan nama package app.
 
 ### Ambil dump untuk mode Import
 
@@ -255,22 +300,50 @@ lama dihapus, berkas cache dihapus di `finally`), lalu di-parse Rust.
   **5.000 baris terbaru** (tombol "Muat lebih lama" menambah ≤5.000 baris per
   tap, batas keras 20.000) — footer tetap menampilkan `total_seen`/`buffer_len`
   dari Rust.
-- **Own live**: `ProcessBuilder("logcat", "-v", "threadtime", "--pid=<pid>")`
-  di coroutine IO → batch baris (≤32 baris / 50 ms / saat buffer kosong) →
-  `logIngest(chunk)` (JNI) → `logPollBatch` → UI. Start/Stop menghentikan
-  proses; buffer tetap sampai Clear.
-- **External**: alur sama dengan Own untuk PID app lain. Sebelum start,
-  Kotlin mengulang `probeReadLogs()`; gagal → banner, proses tidak dijalankan.
-  Daftar proses (opsional) dibaca dari `ps -A`; PID juga bisa diketik manual.
-- **Footer**: `<buffer_len> lines · <X> ms <parse|poll> · Rust`. `parse` =
-  `parse_ms` dari Rust saat import; `poll` = waktu panggilan `logPollBatch` +
-  decode JSON, diukur Kotlin (`System.nanoTime`) untuk batch terakhir.
+- **Own live (Opsi 1, rev D)**: `TinkerLog` (Kotlin, `core/log/TinkerLog.kt`)
+  memformat event Tinker menjadi baris threadtime
+  (`MM-DD HH:MM:SS.mmm  PID  TID L TAG : message`) → ring internal (400 baris)
+  → sink aktif → `TinkerLogPump` (batch ≤32 baris / 40 ms di thread latar) →
+  `logIngest(chunk)` (JNI) → `logPollBatch` → UI. **Tanpa proses `logcat`,
+  tanpa izin.** Yang dicatat: lifecycle app/activity, navigasi layar, aksi
+  Rustify (pilih APK, mulai analisis, sukses/gagal + durasi), aksi FastLog
+  (start/stop, import, benchmark, error). Saat Own dimulai, ring Rust
+  di-reset (source `own`), riwayat TinkerLog (≤400 baris) di-ingest, lalu
+  event baru live.
+- **External**: `logcat -v threadtime --pid=<pid>` dengan stdout (log) dan
+  stderr (diagnostik) **terpisah**. stdout → `logIngest`; stderr + pesan
+  diagnostik (`logcat: ...`, `Permission Denial`, `read: unexpected EOF!`)
+  ditampung di buffer terbatas untuk klasifikasi error — **tidak pernah masuk
+  daftar log**. Baris batas buffer (`--------- beginning of ...`) dilewati di
+  live pump. Daftar proses dibaca dari `ps -A` (helper process disaring); PID
+  juga bisa diketik manual / diketuk dari chip proses.
+- **Error proses terstruktur (rev D)**: saat proses berhenti, exit code +
+  stderr + diagnostik diklasifikasi menjadi kartu error dengan kode:
+  - `read_logs_required` — penanda izin ditolak, atau (External) exit ≠ 0 +
+    `unexpected EOF`; kartu + banner izin muncul, `readLogsGranted=false`.
+  - `logcat_exit` — exit ≠ 0 tanpa penanda izin; detail berisi `exit=<n>` +
+    `stderr=...` + `context=<command>`.
+  - `logcat_spawn_failed` — `ProcessBuilder` gagal start.
+  Kartu error punya **Lihat detail** / **Salin detail** (JSON lengkap).
+- **Isolasi state antar mode (rev D)**: pindah chip Own/Import/External
+  menghentikan sesi berjalan, me-reset daftar log, banner, subtitle, footer
+  stats, filter, benchmark, dan mengosongkan ring + filter Rust. Footer
+  menulis sumber jujur: `own` / `external` saat streaming, `import` setelah
+  impor, `idle` saat tidak ada sesi. Clear mengosongkan buffer + stats mode
+  aktif (Rust & UI). Import selalu mulai dari layar bersih; gagal import
+  (`not_text`, `empty_file`, …) tidak menyisakan log mode lain.
+- **Footer**: `<buffer_len> lines · <X> ms <parse|poll> · Rust · <source>`.
+  `parse` = `parse_ms` dari Rust saat import; `poll` = waktu panggilan
+  `logPollBatch` + decode JSON, diukur Kotlin (`System.nanoTime`) untuk batch
+  terakhir; `<source>` = `own` / `external` / `import` / `idle`.
 - **Error**: semua entry JNI dibungkus `catch_unwind` + panic hook rev B.1 →
   JSON `{"ok":false,"error":{code,message,detail,location,context}}`. Kode:
   `empty_path`, `empty_file`, `file_too_large`, `not_text`, `unreadable`,
   `invalid_pid`, `panic` (Rust) + `copy_failed`, `native_unavailable`,
-  `bad_json`, `spawn_failed` (Kotlin). Kartu error punya **Lihat detail** /
-  **Salin detail** (JSON lengkap) — bisa di-screenshot tanpa adb.
+  `bad_json`, `read_logs_required`, `logcat_exit`, `logcat_spawn_failed`
+  (Kotlin). Judul kartu error dipetakan di `FastLogErrorTitles`. Kartu error
+  punya **Lihat detail** / **Salin detail** (JSON lengkap) — bisa
+  di-screenshot tanpa adb.
 
 ### Benchmark (jujur, angka nyata)
 
@@ -293,11 +366,18 @@ JVM 17:
 - Di HP, **benchmark strip** setelah Import menampilkan `rust_ms` vs
   `kotlin_ms` hasil ukur perangkat itu sendiri (angkanya wajar berbeda).
 
-### Limitasi rev C
+### Limitasi rev D
 
 - **Format `threadtime` saja**; format lain (`brief`, `long`, `time`, `thread`,
   `-v json`) disimpan sebagai raw.
+- **Own = log internal Tinker**, bukan seluruh logcat sistem: hanya event yang
+  dicatat `TinkerLog` (lifecycle, navigasi, aksi Rustify/FastLog). Log sistem /
+  app lain tetap lewat External (butuh grant) atau Import dump.
 - **External butuh grant** `READ_LOGS` (debug build); tanpa root/Shizuku.
+  Deteksi izin heuristik (probe `logcat -d -t 1`), bisa false negative di
+  perangkat aneh — bila itu terjadi, pakai Import Dump.
+- **Import tidak mengklaim apa pun soal izin**: bekerja dari file dump yang
+  diberikan user via SAF.
 - **Buffer UI di-window** (5.000 terbaru; maks 20.000 setelah "Muat lebih
   lama"); baris lebih lama bisa dimuat ulang selama belum ter-evict dari ring
   Rust (100k).
@@ -313,9 +393,10 @@ JVM 17:
 | **B** ✅ | Rustify T1 — analisis APK offline: statistik dex/native/kelas, kandidat hot-path, skor portabilitas, export JSON |
 | **B.1** ✅ | Hotfix — parser id-table checked bounds, error `dex_parse_error`/`invalid_archive`/`dex_too_large`, panic hook + detail error di layar |
 | **C** ✅ | FastLog — parser threadtime + ring 100k + filter di Rust, 3 mode (Own/Import/External), paging, benchmark Rust vs Kotlin naive, error card |
-| **D** | Rustify T2 scaffold + T3 partial transpile; polish |
+| **D** ✅ | FastLog fixes — Own = logger internal Tinker (tanpa izin), reset state antar mode, External permission-first + filter helper process, error proses terstruktur (kartu error), Import bersih; Rustify T1 polish — exclude/label framework, nama lengkap, tie-break bermakna, skor jujur |
+| **E** | Rustify T2 scaffold + T3 partial transpile (belum dikerjakan) |
 
-> Catatan: rev C **hanya** FastLog. Scaffold T2 / transpile T3 belum dikerjakan.
+> Catatan: rev D **tidak** menambah T2/T3, Room, network, atau menaikkan minSdk. Scaffold T2 / transpile T3 belum dikerjakan.
 
 ## License
 
