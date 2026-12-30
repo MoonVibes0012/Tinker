@@ -161,6 +161,10 @@ fun RustifyScreen(
                     selectionNotice =
                         if (viewModel.toggleClass(key)) null else "Maksimal 50 class per generate."
                 },
+                onClearSelection = {
+                    selectionNotice = null
+                    viewModel.clearSelection()
+                },
                 onSelectAllApp = {
                     viewModel.selectAllAppClasses(current.report.appClasses)
                     selectionNotice = null
@@ -313,6 +317,7 @@ private fun ResultContent(
     selectionNotice: String?,
     onExport: () -> Unit,
     onToggle: (String) -> Unit,
+    onClearSelection: () -> Unit,
     onSelectAllApp: () -> Unit,
     onGenerate: () -> Unit,
     onSaveZip: () -> Unit,
@@ -381,6 +386,25 @@ private fun ResultContent(
 
     Spacer(Modifier.height(Spacing.lg))
     SectionLabel("Semua kandidat app (${report.appClasses.size}) — pilih untuk blueprint")
+    Spacer(Modifier.height(Spacing.xs))
+    // Toolbar seleksi (rev E.1): jumlah terpilih + batalkan pilihan.
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+    ) {
+        TChip(
+            text = "${selectedClasses.size} dipilih",
+            selected = selectedClasses.isNotEmpty(),
+        )
+        Spacer(Modifier.weight(1f))
+        TButton(
+            text = "Batalkan pilihan",
+            onClick = onClearSelection,
+            variant = TButtonVariant.Ghost,
+            enabled = selectedClasses.isNotEmpty(),
+        )
+    }
     Spacer(Modifier.height(Spacing.xs))
     if (report.appClasses.isEmpty()) {
         TCard(modifier = Modifier.fillMaxWidth()) {
