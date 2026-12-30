@@ -39,19 +39,35 @@ pub struct DexInfoJson {
     pub class_defs: u32,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct CandidateJson {
+    /// Simple name (kompatibel rev B/C).
     pub class_name: String,
     pub method_name: String,
     pub score: u8,
     pub reason: String,
+    /// Package dotted (mis. `com.example.app`); kosong bila class tanpa package.
+    pub package: String,
+    /// Nama lengkap dotted (mis. `com.example.app.Calc`).
+    pub full_name: String,
+    /// True bila package termasuk prefix framework/library (lihat [FRAMEWORK_PREFIXES]).
+    pub is_framework: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct PortabilityJson {
+    /// Simple name (kompatibel rev B/C).
     pub class_name: String,
     pub score: u8,
     pub note: String,
+    /// Package dotted (mis. `com.example.app`).
+    pub package: String,
+    /// Nama lengkap dotted (mis. `com.example.app.Calc`).
+    pub full_name: String,
+    /// True bila package termasuk prefix framework/library.
+    pub is_framework: bool,
+    /// `plain` | `android` | `framework` — kategori heuristik.
+    pub category: String,
 }
 
 #[derive(Serialize)]
@@ -477,6 +493,62 @@ fn simple_class_name(descriptor: &str) -> String {
         .collect()
 }
 
+/// `Lcom/foo/Bar;` → `com.foo.Bar` (nama lengkap dotted, termasuk `$` inner).
+fn full_class_name(descriptor: &str) -> String {
+    let stripped = descriptor.strip_prefix('L').unwrap_or(descriptor);
+    let stripped = stripped.strip_suffix(';').unwrap_or(stripped);
+    stripped.replace('/', ".")
+}
+
+/// `com.foo.Bar` → `com.foo`; class tanpa package → string kosong.
+fn package_of(full_name: &str) -> String {
+    match full_name.rfind('.') {
+        Some(idx) => full_name[..idx].to_string(),
+        None => String::new(),
+    }
+}
+
+/// Prefix package framework/library (dotted) — rev D. Class dengan prefix ini
+/// BUKAN kandidat logic app: tidak diberi skor 100, tidak diprioritaskan di
+/// top-5. Daftar ini sengaja eksplisit dan didokumentasikan di README §Rustify T1.
+pub const FRAMEWORK_PREFIXES: [&str; 15] = [
+    "android.",
+    "androidx.",
+    "java.",
+    "javax.",
+    "kotlin.",
+    "kotlinx.",
+    "dalvik.",
+    "org.jetbrains.",
+    "com.google.android.",
+    "com.android.",
+    "sun.",
+    "org.xmlpull.",
+    "org.xml.",
+    "org.json.",
+    "org.apache.",
+];
+
+/// True bila nama lengkap class berpackage framework/library.
+fn is_framework_name(full_name: &str) -> bool {
+    FRAMEWORK_PREFIXES
+        .iter()
+        .any(|prefix| full_name.starts_with(prefix))
+}
+
+/// Jumlah method per class (dari `method_ids`), sebagai tie-break bermakna.
+fn method_counts(dexes: &[DexData]) -> BTreeMap<String, u32> {
+    let mut counts: BTreeMap<String, u32> = BTreeMap::new();
+    for data in dexes {
+        for &(class_type, _name_idx) in &data.methods {
+            if let Some(desc) = descriptor(data, class_type as u32) {
+                *counts.entry(desc.to_string()).or_insert(0) += 1;
+            }
+        }
+    }
+    counts
+}
+
 // ── Heuristik kandidat hot-path (lihat rumus di README) ─────────────────────
 
 /// Pola nama method yang umum di jalur panas (heuristik nama, bukan profil runtime).
@@ -487,7 +559,8 @@ const HOT_KEYWORDS: [&str; 15] = [
 
 fn build_candidates(dexes: &[DexData]) -> Vec<CandidateJson> {
     let mut frequency: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut rows: Vec<(String, String, String)> = Vec::new();
+    let counts = method_counts(dexes);
+    let mut rows: Vec<(String, String, String, u32)> = Vec::new();
 
     for data in dexes {
         for &(class_type, name_idx) in &data.methods {
@@ -502,12 +575,13 @@ fn build_candidates(dexes: &[DexData]) -> Vec<CandidateJson> {
                 .entry(lower.clone())
                 .or_default()
                 .insert(class_desc.to_string());
-            rows.push((class_desc.to_string(), method.clone(), lower));
+            let class_methods = counts.get(class_desc).copied().unwrap_or(0);
+            rows.push((class_desc.to_string(), method.clone(), lower, class_methods));
         }
     }
 
-    let mut out = Vec::new();
-    for (class_desc, method, lower) in rows {
+    let mut out: Vec<(CandidateJson, u32)> = Vec::new();
+    for (class_desc, method, lower, class_methods) in rows {
         let mut score: u32 = 0;
         let mut reason = String::new();
         if let Some(kw) = HOT_KEYWORDS.iter().find(|k| lower.contains(**k)) {
@@ -523,23 +597,45 @@ fn build_candidates(dexes: &[DexData]) -> Vec<CandidateJson> {
         if score < 40 {
             continue;
         }
-        out.push(CandidateJson {
-            class_name: simple_class_name(&class_desc),
-            method_name: method,
-            score: score.min(100) as u8,
-            reason,
-        });
+        let full_name = full_class_name(&class_desc);
+        let is_framework = is_framework_name(&full_name);
+        // Framework/library bukan kandidat logic app: skor ditahan ≤ 30 dan
+        // label eksplisit, sehingga kandidat app selalu di atasnya.
+        if is_framework {
+            score = score.min(30);
+            reason = if reason.is_empty() {
+                "framework/library".to_string()
+            } else {
+                format!("framework/library · {reason}")
+            };
+        }
+        out.push((
+            CandidateJson {
+                class_name: simple_class_name(&class_desc),
+                method_name: method,
+                score: score.min(100) as u8,
+                reason,
+                package: package_of(&full_name),
+                full_name,
+                is_framework,
+            },
+            class_methods,
+        ));
     }
 
-    out.sort_by(|a, b| {
+    // Tie-break bermakna: skor → kandidat app sebelum framework → jumlah
+    // method class (proksi ukuran logic) → nama method → nama lengkap.
+    out.sort_by(|(a, ma), (b, mb)| {
         b.score
             .cmp(&a.score)
-            .then_with(|| a.class_name.cmp(&b.class_name))
+            .then_with(|| a.is_framework.cmp(&b.is_framework))
+            .then_with(|| mb.cmp(ma))
             .then_with(|| a.method_name.cmp(&b.method_name))
+            .then_with(|| a.full_name.cmp(&b.full_name))
     });
-    out.dedup_by(|a, b| a.class_name == b.class_name && a.method_name == b.method_name);
+    out.dedup_by(|(a, _), (b, _)| a.full_name == b.full_name && a.method_name == b.method_name);
     out.truncate(5);
-    out
+    out.into_iter().map(|(candidate, _)| candidate).collect()
 }
 
 // ── Heuristik skor portabilitas Rust 0–100 (lihat rumus di README) ──────────
@@ -557,7 +653,9 @@ const ANDROID_NAME_HINTS: [&str; 7] = [
 
 fn build_portability(dexes: &[DexData]) -> Vec<PortabilityJson> {
     let mut seen = BTreeSet::new();
-    let mut rows = Vec::new();
+    let counts = method_counts(dexes);
+    // (entry, jumlah method class) — jumlah method hanya untuk tie-break.
+    let mut rows: Vec<(PortabilityJson, u32)> = Vec::new();
 
     for data in dexes {
         for &(class_idx, super_idx, _source, ref interfaces) in &data.classes {
@@ -568,6 +666,28 @@ fn build_portability(dexes: &[DexData]) -> Vec<PortabilityJson> {
                 continue;
             }
             let simple = simple_class_name(desc);
+            let full_name = full_class_name(desc);
+            let package = package_of(&full_name);
+            let class_methods = counts.get(desc).copied().unwrap_or(0);
+
+            // Framework/library: bukan kode app. Skor 0 (bukan 100) + label
+            // eksplisit; tetap muncul hanya bila tidak ada cukup kandidat app.
+            if is_framework_name(&full_name) {
+                rows.push((
+                    PortabilityJson {
+                        class_name: simple,
+                        score: 0,
+                        note: "framework/library — bukan kode app".to_string(),
+                        package,
+                        full_name,
+                        is_framework: true,
+                        category: "framework".to_string(),
+                    },
+                    class_methods,
+                ));
+                continue;
+            }
+
             let mut penalty: u32 = 0;
             let mut notes: Vec<String> = Vec::new();
 
@@ -593,26 +713,37 @@ fn build_portability(dexes: &[DexData]) -> Vec<PortabilityJson> {
             }
 
             let score = 100u32.saturating_sub(penalty.min(100)) as u8;
-            let note = if notes.is_empty() {
-                "plain class — kandidat portabel".to_string()
+            let (category, note) = if notes.is_empty() {
+                ("plain", "plain logic class — kandidat portabel".to_string())
             } else {
-                notes.join(", ")
+                ("android", format!("Android-dependent: {}", notes.join(", ")))
             };
-            rows.push(PortabilityJson {
-                class_name: simple,
-                score,
-                note,
-            });
+            rows.push((
+                PortabilityJson {
+                    class_name: simple,
+                    score,
+                    note,
+                    package,
+                    full_name,
+                    is_framework: false,
+                    category: category.to_string(),
+                },
+                class_methods,
+            ));
         }
     }
 
-    rows.sort_by(|a, b| {
+    // Tie-break bermakna: skor → app sebelum framework → jumlah method class
+    // → nama lengkap (bukan alfabetis murni).
+    rows.sort_by(|(a, ma), (b, mb)| {
         b.score
             .cmp(&a.score)
-            .then_with(|| a.class_name.cmp(&b.class_name))
+            .then_with(|| a.is_framework.cmp(&b.is_framework))
+            .then_with(|| mb.cmp(ma))
+            .then_with(|| a.full_name.cmp(&b.full_name))
     });
     rows.truncate(5);
-    rows
+    rows.into_iter().map(|(entry, _)| entry).collect()
 }
 
 // ── Implementasi ────────────────────────────────────────────────────────────
@@ -1103,5 +1234,137 @@ mod tests {
             .expect("activity masuk daftar");
         assert!(plain_score > activity_score);
         assert_eq!(plain_score, 100);
+    }
+
+    // ── Rev D: framework exclusion + nama lengkap + tie-break bermakna ──────
+
+    #[test]
+    fn full_name_package_and_framework_prefix_helpers() {
+        assert_eq!(full_class_name("Lcom/example/app/Calc;"), "com.example.app.Calc");
+        assert_eq!(package_of("com.example.app.Calc"), "com.example.app");
+        assert_eq!(package_of("Calc"), "");
+        assert!(is_framework_name("androidx.foo.Bar"));
+        assert!(is_framework_name("java.lang.String"));
+        assert!(is_framework_name("kotlin.collections.List"));
+        assert!(is_framework_name("com.google.android.gms.Common"));
+        assert!(!is_framework_name("com.example.app.Calc"));
+        assert!(!is_framework_name("com.androidx.foo.Bar"));
+    }
+
+    /// n class_def bertipe 0..n (superclass = dirinya sendiri, tanpa interface).
+    fn class_rows(n: u32) -> Vec<(u32, u32, Option<u32>, Vec<u16>)> {
+        (0..n).map(|i| (i, i, None, Vec::new())).collect()
+    }
+
+    #[test]
+    fn framework_classes_are_not_prioritised_and_never_score_100() {
+        // Metadata sintetis: 2 class framework + 1 class app.
+        let mut data = DexData {
+            strings: vec![
+                "Landroidx/foo/Bar;".to_string(),
+                "Ljava/lang/String;".to_string(),
+                "Lcom/example/app/Calc;".to_string(),
+                "decodeBar".to_string(),
+                "formatName".to_string(),
+                "computeTotal".to_string(),
+            ],
+            types: vec![0, 1, 2],
+            methods: vec![(0u16, 3u32), (1, 4), (2, 5)],
+            classes: Vec::new(),
+        };
+        data.classes = class_rows(data.types.len() as u32);
+
+        let portability = build_portability(std::slice::from_ref(&data));
+        assert_eq!(portability.len(), 3);
+        // Kandidat app diprioritaskan di urutan pertama, skor 100, bukan framework.
+        assert_eq!(portability[0].full_name, "com.example.app.Calc");
+        assert_eq!(portability[0].class_name, "Calc");
+        assert_eq!(portability[0].package, "com.example.app");
+        assert!(!portability[0].is_framework);
+        assert_eq!(portability[0].category, "plain");
+        assert_eq!(portability[0].score, 100);
+        // Framework tidak pernah 100 dan diberi label eksplisit.
+        for fw in portability.iter().filter(|p| p.is_framework) {
+            assert!(fw.score < 100, "framework tidak boleh 100: {fw:?}", fw = fw);
+            assert_eq!(fw.score, 0);
+            assert_eq!(fw.category, "framework");
+            assert!(fw.note.starts_with("framework/library"));
+        }
+        assert!(portability.iter().any(|p| p.full_name == "androidx.foo.Bar" && p.is_framework));
+        assert!(portability.iter().any(|p| p.full_name == "java.lang.String" && p.is_framework));
+
+        let candidates = build_candidates(std::slice::from_ref(&data));
+        assert_eq!(candidates[0].full_name, "com.example.app.Calc");
+        assert_eq!(candidates[0].method_name, "computeTotal");
+        assert!(!candidates[0].is_framework);
+        for fw in candidates.iter().filter(|c| c.is_framework) {
+            assert!(fw.score <= 30, "kandidat framework harus di bawah kandidat app: {fw:?}", fw = fw);
+            assert!(fw.reason.starts_with("framework/library"));
+        }
+    }
+
+    #[test]
+    fn framework_only_apk_still_reports_labelled_low_scores() {
+        let mut data = DexData {
+            strings: vec![
+                "Landroidx/foo/Bar;".to_string(),
+                "Ljava/lang/String;".to_string(),
+            ],
+            types: vec![0, 1],
+            methods: vec![],
+            classes: Vec::new(),
+        };
+        data.classes = class_rows(data.types.len() as u32);
+        let portability = build_portability(&[data]);
+        assert_eq!(portability.len(), 2);
+        assert!(portability.iter().all(|p| p.is_framework && p.score == 0));
+        assert!(portability.iter().all(|p| p.note.contains("framework/library")));
+    }
+
+    #[test]
+    fn tie_break_prefers_class_with_more_methods_not_alphabetical() {
+        // Dua class app, skor sama; Zeta (alfabetis terakhir) punya 4 method,
+        // Alpha hanya 1 → Zeta harus di atas (bukan urut alfabetis murni).
+        let mut data = DexData {
+            strings: vec![
+                "Lcom/example/Zeta;".to_string(),
+                "Lcom/example/Alpha;".to_string(),
+                "parseZeta".to_string(),
+                "parseAlpha".to_string(),
+                "helperOne".to_string(),
+                "helperTwo".to_string(),
+                "helperThree".to_string(),
+            ],
+            types: vec![0, 1],
+            methods: vec![(0u16, 2u32), (0, 4), (0, 5), (0, 6), (1, 3)],
+            classes: Vec::new(),
+        };
+        data.classes = class_rows(data.types.len() as u32);
+
+        let candidates = build_candidates(std::slice::from_ref(&data));
+        assert_eq!(candidates[0].full_name, "com.example.Zeta");
+        assert_eq!(candidates[1].full_name, "com.example.Alpha");
+        assert_eq!(candidates[0].score, candidates[1].score);
+
+        let portability = build_portability(&[data]);
+        assert_eq!(portability[0].full_name, "com.example.Zeta");
+        assert_eq!(portability[1].full_name, "com.example.Alpha");
+    }
+
+    #[test]
+    fn report_json_carries_new_optional_fields() {
+        let dir = temp_dir("revd");
+        let apk = dir.join("revd.apk");
+        write_zip(&apk, &[("classes.dex", &realistic_dex_fixture())]);
+        let value: serde_json::Value =
+            serde_json::from_str(&analyze_apk(apk.to_str().expect("utf8 path"))).expect("JSON valid");
+        assert_eq!(value["portability"][0]["full_name"], "com.example.Hello");
+        assert_eq!(value["portability"][0]["package"], "com.example");
+        assert_eq!(value["portability"][0]["is_framework"], false);
+        assert_eq!(value["portability"][0]["category"], "plain");
+        assert_eq!(value["candidates"][0]["full_name"], "com.example.Hello");
+        assert_eq!(value["candidates"][0]["package"], "com.example");
+        assert_eq!(value["candidates"][0]["is_framework"], false);
+        fs::remove_dir_all(&dir).ok();
     }
 }
