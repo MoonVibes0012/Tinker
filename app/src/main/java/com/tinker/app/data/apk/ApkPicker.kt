@@ -135,7 +135,10 @@ object ApkPicker {
             runCatching {
                 context.contentResolver.openOutputStream(uri).use { output ->
                     requireNotNull(output) { "stream output dari URI kosong" }
-                    file.inputStream().use { input -> input.copyTo(output) }
+                    file.inputStream().use { input ->
+                        input.copyTo(output)
+                        output.flush()
+                    }
                 }
             }
         }

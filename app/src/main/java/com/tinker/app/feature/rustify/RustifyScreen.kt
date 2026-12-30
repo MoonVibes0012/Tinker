@@ -151,6 +151,7 @@ fun RustifyScreen(
 
             is RustifyUiState.Result -> ResultContent(
                 report = current.report,
+                exportMessage = exportMessage,
                 cachedApkPath = current.cachedApkPath,
                 selectedClasses = selectedClasses,
                 blueprintState = blueprintState,
@@ -305,6 +306,7 @@ private fun ErrorContent(
 @Composable
 private fun ResultContent(
     report: ApkReport,
+    exportMessage: String?,
     cachedApkPath: String?,
     selectedClasses: Set<String>,
     blueprintState: BlueprintState,

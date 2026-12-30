@@ -50,7 +50,12 @@ object BlueprintBridge {
 
     /** Mapping string JSON native → [BlueprintResult]. Murni — diuji di JVM. */
     fun parse(raw: String): BlueprintResult {
-        val root = JSONObject(raw)
+        val root = runCatching { JSONObject(raw) }.getOrElse {
+            return BlueprintResult.Error(
+                code = "panic",
+                message = "Hasil native tidak valid: ${it.message ?: "bukan JSON"}",
+            )
+        }
         if (!root.optBoolean("ok", false)) {
             return BlueprintResult.Error(
                 code = root.optString("code").ifEmpty { "unknown" },
@@ -75,10 +80,12 @@ object BlueprintBridge {
     fun buildCsv(selected: Collection<String>): String =
         selected.joinToString("\n") { it.trim() }.trim()
 
-    private fun JSONObject.stringList(key: String): List<String> = buildList {
-        val arr: JSONArray? = optJSONArray(key) ?: return@buildList
-        for (i in 0 until arr.length()) {
-            arr.optString(i).takeIf { it.isNotEmpty() }?.let(::add)
+    private fun JSONObject.stringList(key: String): List<String> {
+        val arr = optJSONArray(key) ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                arr.optString(i).takeIf { it.isNotEmpty() }?.let(::add)
+            }
         }
     }
 }
