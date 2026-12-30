@@ -652,7 +652,7 @@ private fun Footer(state: FastLogUiState) {
         )
         Text(
             text = "total ${stats.totalSeen} · evict ${stats.droppedEvicted} · raw ${stats.malformed} · " +
-                "buffer ${stats.bufferLen}/${stats.capacity} · ${stats.source}",
+                "buffer ${stats.bufferLen}/${stats.capacity} · ${FastLogTransitions.footerSource(state)}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

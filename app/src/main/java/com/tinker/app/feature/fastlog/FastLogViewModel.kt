@@ -58,26 +58,33 @@ class FastLogViewModel(
     private var pollJob: Job? = null
     private var streamJob: Job? = null
     private var queryJob: Job? = null
+    private var importJob: Job? = null
+    private var resetJob: Job? = null
     private var activeProcess: java.lang.Process? = null
     private var stopping = false
+
+    /** Naik tiap pindah mode / clear — hasil import lama yang telat dibuang. */
+    private var epoch: Int = 0
 
     // ── Mode + izin ─────────────────────────────────────────────────────────
 
     fun selectMode(mode: FastLogMode) {
         if (_uiState.value.mode == mode) return
-        if (_uiState.value.phase == FastLogPhase.Streaming) stop()
-        _uiState.update { st ->
-            val notice = if (mode == FastLogMode.External && st.readLogsGranted == false) {
-                ExternalBanner.TEXT
-            } else {
-                null
+        epoch++
+        cancelLiveSilently()
+        importJob?.cancel()
+        importJob = null
+        queryJob?.cancel()
+        queryJob = null
+        // Reset total tampilan (log, banner, subtitle, footer, filter, benchmark).
+        _uiState.update { FastLogTransitions.selectMode(it, mode, ownPid) }
+        // Buffer + filter Rust juga dikosongkan supaya tidak ada sisa mode lama.
+        resetJob = viewModelScope.launch {
+            pollMutex.withLock { sinceSeq = 0 }
+            withContext(defaultDispatcher) {
+                bridge.clear()
+                bridge.setFilter(LogLevels.ALL, -1, "")
             }
-            st.copy(
-                mode = mode,
-                notice = notice,
-                error = null,
-                subtitle = subtitleFor(mode, st.stats),
-            )
         }
         if (mode == FastLogMode.External && _uiState.value.readLogsGranted == null) {
             refreshPermission()
@@ -90,10 +97,15 @@ class FastLogViewModel(
             val granted = withContext(ioDispatcher) { LogcatReader.probeReadLogs() }
             val processes = if (granted) withContext(ioDispatcher) { LogcatReader.listProcesses() } else emptyList()
             _uiState.update { st ->
+                val notice = when {
+                    st.mode == FastLogMode.External && !granted -> ExternalBanner.TEXT
+                    st.notice == ExternalBanner.TEXT -> null
+                    else -> st.notice
+                }
                 st.copy(
                     readLogsGranted = granted,
                     processes = processes,
-                    notice = if (st.mode == FastLogMode.External && !granted) ExternalBanner.TEXT else st.notice,
+                    notice = notice,
                 )
             }
         }
@@ -114,8 +126,16 @@ class FastLogViewModel(
     fun start() {
         val st = _uiState.value
         when (st.mode) {
-            FastLogMode.Own -> viewModelScope.launch { startLive(ownPid, external = false) }
-            FastLogMode.External -> viewModelScope.launch { startExternal(st.externalPid) }
+            FastLogMode.Own -> viewModelScope.launch {
+                resetJob?.join()
+                startLive(ownPid, external = false)
+            }
+
+            FastLogMode.External -> viewModelScope.launch {
+                resetJob?.join()
+                startExternal(st.externalPid)
+            }
+
             FastLogMode.Import -> Unit
         }
     }
@@ -354,12 +374,31 @@ class FastLogViewModel(
     /** Dipanggil setelah SAF picker mengembalikan URI dump `.txt`. */
     fun onDumpPicked(uri: Uri, context: Context) {
         if (_uiState.value.busy) return
+        val token = ++epoch
         cancelLiveSilently()
-        _uiState.update { it.copy(busy = true, error = null, notice = null) }
-        viewModelScope.launch {
+        importJob?.cancel()
+        // Import selalu mulai dari layar bersih — tidak ada sisa mode lain.
+        _uiState.update {
+            it.copy(
+                mode = FastLogMode.Import,
+                phase = FastLogPhase.Idle,
+                busy = true,
+                entries = emptyList(),
+                hasOlder = false,
+                stats = LogStats(),
+                error = null,
+                notice = null,
+                benchmark = null,
+                lastMs = null,
+                lastMsLabel = "parse",
+                subtitle = "Import dump .txt",
+            )
+        }
+        importJob = viewModelScope.launch {
             val displayName = LogcatReader.displayName(context, uri)
             val copied = LogcatReader.copyToInternalCache(context, uri)
             val path = copied.getOrElse { err ->
+                if (token != epoch) return@launch
                 val reason = err.message ?: err.javaClass.simpleName
                 _uiState.update { st ->
                     st.copy(
@@ -381,10 +420,14 @@ class FastLogViewModel(
                 return@launch
             }
             try {
+                if (token != epoch) return@launch
                 val file = File(path)
                 val size = runCatching { file.length() }.getOrDefault(0L)
                 val (kotlinMs, _) = withContext(ioDispatcher) { LogcatReader.measureNaiveKotlin(file) }
+                // Kosongkan ring lama dulu: kalau import gagal, tidak ada sisa log mode lain.
+                withContext(defaultDispatcher) { bridge.clear() }
                 val imported = withContext(defaultDispatcher) { bridge.importDump(path) }
+                if (token != epoch) return@launch
                 when (imported) {
                     is LogcatResult.Error -> {
                         failImport(imported, displayName, size, path)
@@ -400,6 +443,7 @@ class FastLogViewModel(
                         }
                         pollMutex.withLock { sinceSeq = outcome.stats.lastSeq }
                         val batch = (window as? LogcatResult.Success)?.data
+                        if (token != epoch) return@launch
                         _uiState.update { st ->
                             st.copy(
                                 mode = FastLogMode.Import,
@@ -423,7 +467,7 @@ class FastLogViewModel(
                 }
             } finally {
                 LogcatReader.deleteCached(path)
-                _uiState.update { it.copy(busy = false) }
+                if (token == epoch) _uiState.update { it.copy(busy = false) }
             }
         }
     }
@@ -543,19 +587,32 @@ class FastLogViewModel(
 
     /** Kosongkan buffer Rust + state UI (filter chips dipertahankan). */
     fun clear() {
+        epoch++
         cancelLiveSilently()
-        _uiState.update { it.copy(busy = false, error = null, notice = null, benchmark = null, lastMs = null) }
-        viewModelScope.launch {
+        importJob?.cancel()
+        importJob = null
+        _uiState.update {
+            it.copy(
+                busy = false,
+                error = null,
+                notice = null,
+                benchmark = null,
+                lastMs = null,
+                entries = emptyList(),
+                hasOlder = false,
+            )
+        }
+        resetJob = viewModelScope.launch {
+            pollMutex.withLock { sinceSeq = 0 }
             val res = withContext(defaultDispatcher) { bridge.clear() }
             val stats = (res as? LogcatResult.Success)?.data ?: LogStats()
-            pollMutex.withLock { sinceSeq = 0 }
             _uiState.update { st ->
                 st.copy(
                     entries = emptyList(),
                     hasOlder = false,
                     stats = stats,
                     phase = FastLogPhase.Idle,
-                    subtitle = subtitleFor(st.mode, stats),
+                    subtitle = FastLogTransitions.defaultSubtitle(st.mode, ownPid, st.externalPid),
                     notice = if (st.mode == FastLogMode.External && st.readLogsGranted == false) {
                         ExternalBanner.TEXT
                     } else {
@@ -620,11 +677,7 @@ class FastLogViewModel(
         "import" -> "Import: ${stats.sourceName ?: "dump.txt"}"
         "external" -> "External PID ${stats.sourcePid ?: "-"}"
         "own" -> "app · Tinker (pid ${stats.sourcePid ?: ownPid})"
-        else -> when (mode) {
-            FastLogMode.Import -> "Import dump .txt"
-            FastLogMode.External -> "External PID ${_uiState.value.externalPid.ifEmpty { "-" }}"
-            FastLogMode.Own -> "app · Tinker (pid $ownPid)"
-        }
+        else -> FastLogTransitions.defaultSubtitle(mode, ownPid, _uiState.value.externalPid)
     }
 
     companion object {

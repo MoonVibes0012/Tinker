@@ -9,14 +9,17 @@ import org.json.JSONObject
 
 /** Mode FastLog: 3 sumber log, masing-masing jujur soal izinnya. */
 enum class FastLogMode(val label: String) {
-    /** M1 — live log proses Tinker sendiri (selalu jalan, tanpa izin). */
+    /** M1 — live log internal Tinker (logger sendiri, tanpa izin, selalu jalan). */
     Own("Own"),
 
     /** M2 — impor dump `.txt` lewat SAF (selalu jalan, offline). */
     Import("Import"),
 
     /** M3 — live PID app lain (butuh READ_LOGS di-grant via adb). */
-    External("External"),
+    External("External");
+
+    /** Tag footer: `own` / `import` / `external`. */
+    val tag: String get() = name.lowercase()
 }
 
 /** Phase layar: idle → streaming (live) → imported (dump) → error. */
@@ -94,6 +97,64 @@ object ExternalBanner {
         "Live log app lain butuh READ_LOGS. Grant via adb:\n" +
             "adb shell pm grant com.tinker.app android.permission.READ_LOGS\n" +
             "(debug build) — atau gunakan Import Dump."
+}
+
+/**
+ * Transisi state FastLog yang murni (tanpa Android) — diuji di JVM.
+ *
+ * Rev D: pindah mode TIDAK boleh menyisakan log/banner/stats mode lama.
+ */
+object FastLogTransitions {
+
+    /** Subtitle default per mode (sebelum ada sesi aktif). */
+    fun defaultSubtitle(mode: FastLogMode, ownPid: Int, externalPid: String): String = when (mode) {
+        FastLogMode.Own -> "app · Tinker (pid $ownPid)"
+        FastLogMode.Import -> "Import dump .txt"
+        FastLogMode.External -> "External PID ${externalPid.ifEmpty { "-" }}"
+    }
+
+    /**
+     * Pindah ke [next]: buang seluruh state tampilan mode lama — daftar log,
+     * hasOlder, stats (→ idle), error, notice, benchmark, lastMs, filter —
+     * lalu set subtitle default mode baru. Izin/daftar proses/PID dipertahankan.
+     */
+    fun selectMode(current: FastLogUiState, next: FastLogMode, ownPid: Int): FastLogUiState {
+        if (current.mode == next) return current
+        return FastLogUiState(
+            mode = next,
+            phase = FastLogPhase.Idle,
+            busy = false,
+            entries = emptyList(),
+            hasOlder = false,
+            stats = LogStats(),
+            levelsMask = LogLevels.ALL,
+            query = "",
+            pidFilter = null,
+            subtitle = defaultSubtitle(next, ownPid, current.externalPid),
+            error = null,
+            benchmark = null,
+            lastMs = null,
+            lastMsLabel = "poll",
+            readLogsGranted = current.readLogsGranted,
+            notice = if (next == FastLogMode.External && current.readLogsGranted == false) {
+                ExternalBanner.TEXT
+            } else {
+                null
+            },
+            externalPid = current.externalPid,
+            processes = current.processes,
+        )
+    }
+
+    /**
+     * Sumber yang ditulis di footer: `own` / `external` saat streaming,
+     * `import` setelah impor sukses, `idle` saat tidak ada sesi aktif.
+     */
+    fun footerSource(state: FastLogUiState): String = when (state.phase) {
+        FastLogPhase.Streaming -> state.stats.source.takeIf { it != "idle" } ?: state.mode.tag
+        FastLogPhase.Imported -> "import"
+        else -> "idle"
+    }
 }
 
 /** Pembentuk JSON detail error FastLog (bisa disalin/di-screenshot dari HP). */
