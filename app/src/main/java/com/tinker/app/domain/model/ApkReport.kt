@@ -20,14 +20,42 @@ data class HotCandidate(
     val methodName: String = "",
     val score: Int = 0,
     val reason: String = "",
-)
+    /** Package dotted (rev D, opsional — JSON lama tanpa field ini → kosong). */
+    val packageName: String = "",
+    /** Nama lengkap dotted; fallback ke [className] bila JSON lama. */
+    val fullName: String = "",
+    /** True bila package framework/library (skor rendah, label eksplisit). */
+    val isFramework: Boolean = false,
+) {
+    /** `com.example.app.Calc.compute` — fallback simple name untuk JSON lama. */
+    val displayName: String get() = "${fullName.ifEmpty { className }}.$methodName"
+}
 
 /** Skor portabilitas Rust 0–100 per class (heuristik, lihat README §Rustify T1). */
 data class PortabilityEntry(
     val className: String = "",
     val score: Int = 0,
     val note: String = "",
-)
+    /** Package dotted (rev D, opsional). */
+    val packageName: String = "",
+    /** Nama lengkap dotted; fallback ke [className] bila JSON lama. */
+    val fullName: String = "",
+    /** True bila package framework/library — skor 0, label "framework/library". */
+    val isFramework: Boolean = false,
+    /** `plain` | `android` | `framework` (opsional; kosong untuk JSON lama). */
+    val category: String = "",
+) {
+    /** Nama lengkap untuk UI; fallback simple name untuk JSON lama. */
+    val displayName: String get() = fullName.ifEmpty { className }
+
+    /** Label chip ringkas; framework selalu eksplisit "framework/library". */
+    val badge: String
+        get() = when {
+            isFramework -> "framework/library"
+            category == "android" -> "Android-dependent"
+            else -> "app"
+        }
+}
 
 /**
  * Laporan analisis APK — Rustify T1 (rev B).

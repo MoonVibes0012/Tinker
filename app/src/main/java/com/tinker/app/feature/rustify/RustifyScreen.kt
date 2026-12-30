@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -160,8 +161,8 @@ private fun IdleContent(onPick: () -> Unit) {
             text = "• Jumlah & ukuran DEX (classes*.dex)\n" +
                 "• Native lib lib/<abi>/*.so\n" +
                 "• Jumlah class (class_defs)\n" +
-                "• Top-5 kandidat hot-path (heuristik nama)\n" +
-                "• Top-5 skor portabilitas Rust 0–100 (heuristik)",
+                "• Top-5 kandidat hot-path (heuristik nama; kandidat app diprioritaskan)\n" +
+                "• Top-5 portabilitas Rust 0–100 (framework/library dilabeli, skor 0)",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -305,7 +306,7 @@ private fun ResultContent(
     }
 
     Spacer(Modifier.height(Spacing.lg))
-    SectionLabel("Portabilitas Rust (top 5, 0–100)")
+    SectionLabel("Portabilitas Rust (top 5, 0–100) — app dulu, framework dilabeli")
     Spacer(Modifier.height(Spacing.xs))
     if (report.portability.isEmpty()) {
         TCard(modifier = Modifier.fillMaxWidth()) {
@@ -413,10 +414,22 @@ private fun CandidateRow(candidate: HotCandidate) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "${candidate.className}.${candidate.methodName}",
+                    text = candidate.displayName,
                     style = TinkerMonoStyle,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (candidate.packageName.isNotEmpty()) {
+                    Spacer(Modifier.height(Spacing.xxs))
+                    Text(
+                        text = candidate.packageName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (candidate.reason.isNotEmpty()) {
                     Spacer(Modifier.height(Spacing.xxs))
                     Text(
@@ -427,7 +440,13 @@ private fun CandidateRow(candidate: HotCandidate) {
                 }
             }
             Spacer(Modifier.width(Spacing.sm))
-            TChip(text = "${candidate.score}", selected = true)
+            Column(horizontalAlignment = Alignment.End) {
+                TChip(text = "${candidate.score}", selected = true)
+                if (candidate.isFramework) {
+                    Spacer(Modifier.height(Spacing.xxs))
+                    TChip(text = "framework/library", selected = false)
+                }
+            }
         }
     }
     Spacer(Modifier.height(Spacing.xs))
@@ -439,16 +458,30 @@ private fun PortabilityRow(entry: PortabilityEntry) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = entry.className,
+                    text = entry.displayName,
                     style = TinkerMonoStyle,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (entry.packageName.isNotEmpty()) {
+                    Spacer(Modifier.height(Spacing.xxs))
+                    Text(
+                        text = entry.packageName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(Modifier.height(Spacing.xxs))
                 Text(
                     text = entry.note,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(Spacing.xxs))
+                TChip(text = entry.badge, selected = entry.isFramework)
             }
             Spacer(Modifier.width(Spacing.sm))
             Text(

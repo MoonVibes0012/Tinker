@@ -1,5 +1,6 @@
 package com.tinker.app.data.apk
 
+import com.tinker.app.domain.model.PortabilityEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -83,5 +84,67 @@ class ApkAnalyzerBridgeTest {
         assertEquals(60, report.candidates[0].score)
         assertEquals(100, report.portability[0].score)
         assertEquals("lib/arm64-v8a/libdemo.so", report.nativeLibs.first())
+        // JSON lama (rev B/C) tanpa field rev D → default aman, bukan crash.
+        assertEquals("", report.candidates[0].packageName)
+        assertEquals("Loader", report.candidates[0].fullName)
+        assertEquals(false, report.candidates[0].isFramework)
+        assertEquals("Loader.load", report.candidates[0].displayName)
+        assertEquals("", report.portability[0].packageName)
+        assertEquals("Model", report.portability[0].fullName)
+        assertEquals(false, report.portability[0].isFramework)
+        assertEquals("", report.portability[0].category)
+        assertEquals("Model", report.portability[0].displayName)
+    }
+
+    @Test
+    fun `rev D json maps package full name is framework and category`() {
+        val raw = """{
+          "ok": true,
+          "file_name": "revd.apk",
+          "file_size_bytes": 1000,
+          "dex_count": 1,
+          "dex_total_size_bytes": 900,
+          "dexes": [],
+          "native_lib_count": 0,
+          "native_total_size_bytes": 0,
+          "native_libs": [],
+          "class_count": 2,
+          "candidates": [
+            {"class_name":"Calc","method_name":"compute","score":60,"reason":"keyword: compute","package":"com.example.app","full_name":"com.example.app.Calc","is_framework":false},
+            {"class_name":"Bar","method_name":"decode","score":30,"reason":"framework/library · keyword: decode","package":"androidx.foo","full_name":"androidx.foo.Bar","is_framework":true}
+          ],
+          "portability": [
+            {"class_name":"Calc","score":100,"note":"plain logic class — kandidat portabel","package":"com.example.app","full_name":"com.example.app.Calc","is_framework":false,"category":"plain"},
+            {"class_name":"Bar","score":0,"note":"framework/library — bukan kode app","package":"androidx.foo","full_name":"androidx.foo.Bar","is_framework":true,"category":"framework"}
+          ]
+        }"""
+
+        val report = (ApkAnalyzerBridge.parse(raw) as AnalyzeResult.Success).report
+        assertEquals("com.example.app.Calc", report.candidates[0].fullName)
+        assertEquals("com.example.app", report.candidates[0].packageName)
+        assertEquals(false, report.candidates[0].isFramework)
+        assertEquals("com.example.app.Calc.compute", report.candidates[0].displayName)
+        assertEquals("androidx.foo.Bar", report.candidates[1].fullName)
+        assertEquals(true, report.candidates[1].isFramework)
+
+        assertEquals("com.example.app.Calc", report.portability[0].displayName)
+        assertEquals("app", report.portability[0].badge)
+        assertEquals("plain", report.portability[0].category)
+        assertEquals("androidx.foo.Bar", report.portability[1].displayName)
+        assertEquals("framework/library", report.portability[1].badge)
+        assertEquals(true, report.portability[1].isFramework)
+        assertEquals(0, report.portability[1].score)
+    }
+
+    @Test
+    fun `android dependent entry badge is explicit`() {
+        val entry = PortabilityEntry(
+            className = "MainActivity",
+            fullName = "com.example.app.MainActivity",
+            score = 47,
+            category = "android",
+        )
+        assertEquals("Android-dependent", entry.badge)
+        assertEquals("com.example.app.MainActivity", entry.displayName)
     }
 }

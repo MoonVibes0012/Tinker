@@ -84,6 +84,10 @@ object ApkAnalyzerBridge {
                 methodName = o.optString("method_name"),
                 score = o.optInt("score"),
                 reason = o.optString("reason"),
+                // Field rev D opsional: JSON lama (tanpa field ini) tetap aman.
+                packageName = o.optString("package"),
+                fullName = o.optString("full_name").ifEmpty { o.optString("class_name") },
+                isFramework = o.optBoolean("is_framework", false),
             )
         }
         val portability = jsonArray(root.optJSONArray("portability")).map { o ->
@@ -91,6 +95,10 @@ object ApkAnalyzerBridge {
                 className = o.optString("class_name"),
                 score = o.optInt("score"),
                 note = o.optString("note"),
+                packageName = o.optString("package"),
+                fullName = o.optString("full_name").ifEmpty { o.optString("class_name") },
+                isFramework = o.optBoolean("is_framework", false),
+                category = o.optString("category"),
             )
         }
         val nativeLibs = buildList {
