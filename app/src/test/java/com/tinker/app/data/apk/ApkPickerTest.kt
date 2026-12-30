@@ -56,4 +56,31 @@ class ApkPickerTest {
         assertFalse("file sebagian harus dihapus", target.exists())
         dir.deleteRecursively()
     }
+
+    @Test
+    fun `findLatestApk ignores blueprint zips empty files and returns newest picked apk`() {
+        val dir = tempDir()
+        val older = File(dir, "picked-1000.apk").apply { writeText("apk-lama") }
+        val newer = File(dir, "picked-2000.apk").apply { writeText("apk-baru") }
+        older.setLastModified(1_000_000L)
+        newer.setLastModified(2_000_000L)
+        // Bukan kandidat: zip blueprint, berkas kosong, nama lain.
+        File(dir, "blueprint-3000.zip").apply { writeText("zip") }.setLastModified(3_000_000L)
+        File(dir, "picked-4000.apk").apply { writeText("") }.setLastModified(4_000_000L)
+        File(dir, "lain.apk").apply { writeText("x") }.setLastModified(5_000_000L)
+
+        assertEquals(newer.absolutePath, ApkPicker.findLatestApk(dir)?.absolutePath)
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun `findLatestApk returns null when only non apk files exist`() {
+        val dir = tempDir()
+        File(dir, "blueprint-1.zip").writeText("zip")
+        File(dir, "picked-1.apk").writeText("")
+
+        assertEquals(null, ApkPicker.findLatestApk(dir))
+        assertEquals(null, ApkPicker.findLatestApk(File(dir, "tidak-ada")))
+        dir.deleteRecursively()
+    }
 }

@@ -386,6 +386,15 @@ class RustifyViewModel(
     }
 
     /**
+     * Guard rev E.1: pemulihan laporan cache hanya boleh saat state benar-benar
+     * Idle — tidak ada laporan live, tidak ada APK cache terpasang, dan tidak
+     * ada pick yang sedang berjalan. Mencegah laporan lama menimpa state live
+     * (yang dulu menghapus `cachedApkPath` → tombol Scaffold mati permanen).
+     */
+    internal fun shouldRestoreReport(): Boolean =
+        _uiState.value is RustifyUiState.Idle && cachedApkPath == null && !pickInFlight
+
+    /**
      * Pulihkan laporan terakhir dari cache saat layar dibuka (best-effort).
      *
      * Rev E.1: hanya jalan bila state masih [RustifyUiState.Idle], tidak ada
@@ -394,21 +403,15 @@ class RustifyViewModel(
      * tombol "Scaffold Rust" mati permanen).
      */
     fun restoreCachedReport(context: Context) {
-        if (_uiState.value !is RustifyUiState.Idle || cachedApkPath != null || pickInFlight) return
+        if (!shouldRestoreReport()) return
         viewModelScope.launch(ioDispatcher) {
             runCatching {
-                if (_uiState.value !is RustifyUiState.Idle || cachedApkPath != null || pickInFlight) {
-                    return@runCatching
-                }
+                if (!shouldRestoreReport()) return@runCatching
                 val file = File(context.filesDir, REPORT_CACHE_NAME)
                 if (!file.isFile) return@runCatching
                 val apkPath = ApkPicker.findLatestCachedApk(context) ?: return@runCatching
                 val parsed = analyzer.parse(file.readText())
-                if (parsed is AnalyzeResult.Success &&
-                    _uiState.value is RustifyUiState.Idle &&
-                    cachedApkPath == null &&
-                    !pickInFlight
-                ) {
+                if (parsed is AnalyzeResult.Success && shouldRestoreReport()) {
                     TinkerLog.i("Rustify", "Pulihkan laporan terakhir: ${parsed.report.fileName}")
                     onAnalysisSuccess(parsed.report, apkPath)
                 }
