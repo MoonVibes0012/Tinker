@@ -172,9 +172,11 @@ pub fn parse_selection(csv: &str) -> Vec<String> {
 }
 
 /// `com.foo.Bar` → `Lcom/foo/Bar;`; descriptor asli diteruskan apa adanya.
+/// Descriptor tanpa slash (class di default package, mis. `LLoader;`) juga
+/// dikenali sebagai descriptor (rev E.1) — jangan sampai jadi `LLLoader;;`.
 pub fn normalize_to_descriptor(name: &str) -> String {
     let trimmed = name.trim();
-    if trimmed.starts_with('L') && trimmed.ends_with(';') && trimmed.contains('/') {
+    if trimmed.starts_with('L') && trimmed.ends_with(';') && trimmed.len() > 2 {
         return trimmed.to_string();
     }
     format!("L{};", trimmed.replace('.', "/"))
@@ -1361,6 +1363,9 @@ mod tests {
     fn normalize_accepts_dotted_and_descriptor() {
         assert_eq!(normalize_to_descriptor("com.foo.Bar"), "Lcom/foo/Bar;");
         assert_eq!(normalize_to_descriptor("Lcom/foo/Bar;"), "Lcom/foo/Bar;");
+        // rev E.1: descriptor class default-package (tanpa slash) tidak boleh di-mangle.
+        assert_eq!(normalize_to_descriptor("LLoader;"), "LLoader;");
+        assert_eq!(parse_selection("LLoader;"), vec!["LLoader;"]);
         assert_eq!(parse_selection(" com.foo.Bar \n\nLcom/foo/Baz;"), vec!["Lcom/foo/Bar;", "Lcom/foo/Baz;"]);
         assert_eq!(parse_selection("com.foo.Bar\ncom.foo.Bar"), vec!["Lcom/foo/Bar;"]);
     }

@@ -52,6 +52,9 @@ pub struct CandidateJson {
     pub full_name: String,
     /// True bila package termasuk prefix framework/library (lihat [FRAMEWORK_PREFIXES]).
     pub is_framework: bool,
+    /// Descriptor DEX asli `Lcom/foo/Bar;` (rev E.1) — kunci seleksi kanonik
+    /// yang sama dengan `app_classes[].descriptor` dan CSV `generateBlueprint`.
+    pub descriptor: String,
 }
 
 #[derive(Serialize, Debug)]
@@ -68,6 +71,8 @@ pub struct PortabilityJson {
     pub is_framework: bool,
     /// `plain` | `android` | `framework` — kategori heuristik.
     pub category: String,
+    /// Descriptor DEX asli `Lcom/foo/Bar;` (rev E.1) — kunci seleksi kanonik.
+    pub descriptor: String,
 }
 
 #[derive(Serialize)]
@@ -713,6 +718,7 @@ fn build_candidates(dexes: &[DexData]) -> Vec<CandidateJson> {
                 package: package_of(&full_name),
                 full_name,
                 is_framework,
+                descriptor: class_desc,
             },
             class_methods,
         ));
@@ -777,6 +783,7 @@ fn build_portability(dexes: &[DexData]) -> Vec<PortabilityJson> {
                         full_name,
                         is_framework: true,
                         category: "framework".to_string(),
+                        descriptor: desc.to_string(),
                     },
                     class_methods,
                 ));
@@ -798,6 +805,7 @@ fn build_portability(dexes: &[DexData]) -> Vec<PortabilityJson> {
                     full_name,
                     is_framework: false,
                     category: category.to_string(),
+                    descriptor: desc.to_string(),
                 },
                 class_methods,
             ));
@@ -1173,8 +1181,11 @@ mod tests {
         assert_eq!(candidate["class_name"], "Hello");
         assert_eq!(candidate["method_name"], "parseThing");
         assert!(candidate["score"].as_u64().is_some_and(|s| s >= 55));
+        assert_eq!(candidate["descriptor"], "Lcom/example/Hello;");
         assert_eq!(value["portability"][0]["class_name"], "Hello");
         assert_eq!(value["portability"][0]["score"], 100);
+        assert_eq!(value["portability"][0]["descriptor"], "Lcom/example/Hello;");
+        assert_eq!(value["app_classes"][0]["descriptor"], "Lcom/example/Hello;");
 
         fs::remove_dir_all(&dir).ok();
     }
@@ -1459,6 +1470,7 @@ mod tests {
         assert_eq!(portability.len(), 3);
         // Kandidat app diprioritaskan di urutan pertama, skor 100, bukan framework.
         assert_eq!(portability[0].full_name, "com.example.app.Calc");
+        assert_eq!(portability[0].descriptor, "Lcom/example/app/Calc;");
         assert_eq!(portability[0].class_name, "Calc");
         assert_eq!(portability[0].package, "com.example.app");
         assert!(!portability[0].is_framework);
@@ -1476,6 +1488,7 @@ mod tests {
 
         let candidates = build_candidates(std::slice::from_ref(&data));
         assert_eq!(candidates[0].full_name, "com.example.app.Calc");
+        assert_eq!(candidates[0].descriptor, "Lcom/example/app/Calc;");
         assert_eq!(candidates[0].method_name, "computeTotal");
         assert!(!candidates[0].is_framework);
         for fw in candidates.iter().filter(|c| c.is_framework) {
@@ -1548,6 +1561,10 @@ mod tests {
         assert_eq!(value["candidates"][0]["full_name"], "com.example.Hello");
         assert_eq!(value["candidates"][0]["package"], "com.example");
         assert_eq!(value["candidates"][0]["is_framework"], false);
+        // rev E.1: descriptor kanonik ada di ketiga bagian laporan T1.
+        assert_eq!(value["candidates"][0]["descriptor"], "Lcom/example/Hello;");
+        assert_eq!(value["portability"][0]["descriptor"], "Lcom/example/Hello;");
+        assert_eq!(value["app_classes"][0]["descriptor"], "Lcom/example/Hello;");
         fs::remove_dir_all(&dir).ok();
     }
 }
