@@ -111,6 +111,14 @@ pub(crate) fn collect_class_index(dexes: &[DexData]) -> BTreeMap<String, ClassMe
             if name.is_empty() || name == "<init>" || name == "<clinit>" {
                 continue;
             }
+            let dbg = std::env::var("TINKER_DEBUG").is_ok();
+            if dbg {
+                eprintln!("[dbg] class={desc} proto_idx={} protos={}", row.proto_idx, data.protos.len());
+                if let Some(p) = data.protos.get(row.proto_idx as usize) {
+                    eprintln!("[dbg]   shorty_idx={} ret_idx={} params_off={} proto_params={:?}", p.shorty_string_idx, p.return_type_idx, p.parameters_off, data.proto_params.get(row.proto_idx as usize));
+                    eprintln!("[dbg]   shorty={:?} ret={:?} types={:?} strings={:?}", data.strings.get(p.shorty_string_idx as usize), data.descriptor(p.return_type_idx), data.types, data.strings);
+                }
+            }
             let (shorty, ret_desc, param_descs, proto_known) = match data.protos.get(row.proto_idx as usize) {
                 Some(proto) => {
                     let shorty = data
@@ -185,10 +193,15 @@ pub fn normalize_to_descriptor(name: &str) -> String {
 /// Descriptor/full name → nama modul Rust snake_case yang valid:
 /// hanya `[a-z0-9_]`, tak diawali digit, bukan keyword, maks 96 char.
 pub fn sanitize_module_name(name: &str) -> String {
-    let lowered = name.to_lowercase();
-    let mut out = String::with_capacity(lowered.len());
-    for c in lowered.chars() {
-        if c.is_ascii_alphanumeric() {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_ascii_uppercase() {
+            // camelCase → snake_case.
+            if !out.ends_with('_') && !out.is_empty() {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else if c.is_ascii_alphanumeric() {
             out.push(c);
         } else if !out.ends_with('_') && !out.is_empty() {
             out.push('_');
@@ -538,9 +551,10 @@ fn generate_blueprint_impl(path: &str, classes_csv: &str) -> Result<BlueprintSuc
         if !missing.is_empty() {
             return Err(BlueprintError::UnknownClasses(missing));
         }
-        return Err(BlueprintError::GenerateFailed(
-            "tidak ada class yang bisa di-generate (semua dilewati)".to_string(),
-        ));
+        return Err(BlueprintError::GenerateFailed(format!(
+            "tidak ada class yang bisa di-generate (semua dilewati): {}",
+            warnings.join("; ")
+        )));
     }
 
     let methods_stubbed: usize = generated.iter().map(|g| g.method_count).sum();
@@ -1326,7 +1340,7 @@ mod tests {
     fn sanitize_module_name_handles_weird_names() {
         assert_eq!(sanitize_module_name("com.example.app.Calc"), "com_example_app_calc");
         assert_eq!(sanitize_module_name("com.example.app.Inner$Nested"), "com_example_app_inner_nested");
-        assert_eq!(sanitize_module_name("1Weird-Name"), "c_1weird_name");
+        assert_eq!(sanitize_module_name("1Weird-Name"), "c_1_weird_name");
         // Path traversal must never survive.
         assert!(!sanitize_module_name("../../etc/passwd").contains('/'));
         assert!(!sanitize_module_name("../../etc/passwd").contains(".."));
@@ -1377,6 +1391,32 @@ mod tests {
         let clean = sanitize_comment(dirty);
         assert!(!clean.contains('\n'));
         assert!(!sanitize_comment("a\r\nb").contains('\r'));
+    }
+
+    #[test]
+    fn collect_class_index_resolves_protos() {
+        use crate::apk_analyzer::{MethodIdRow, ProtoRow};
+        let data = DexData {
+            strings: vec![
+                "Lcom/e/Calc;".to_string(),
+                "calc".to_string(),
+                "II".to_string(),
+                "I".to_string(),
+            ],
+            types: vec![0, 3],
+            methods: vec![MethodIdRow { class_idx: 0, proto_idx: 0, name_idx: 1 }],
+            protos: vec![ProtoRow { shorty_string_idx: 2, return_type_idx: 1, parameters_off: 0 }],
+            proto_params: vec![vec![1]], // param type_idx 1 = "I"
+            classes: vec![(0u32, 0xffff_ffff, None, vec![])],
+        };
+        let index = collect_class_index(&[data]);
+        let meta = index.get("Lcom/e/Calc;").expect("class ada");
+        assert_eq!(meta.methods.len(), 1);
+        let m = &meta.methods[0];
+        assert!(m.proto_known, "proto harus terbaca");
+        assert_eq!(m.shorty, "II");
+        assert_eq!(m.ret_desc, "I");
+        assert_eq!(m.param_descs, vec!["I"]);
     }
 
     #[test]

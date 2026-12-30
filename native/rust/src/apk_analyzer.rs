@@ -1021,14 +1021,11 @@ pub(crate) fn portability_eval(
             }
         }
     }
-    if super_desc.is_some_and(|s| s.starts_with("Landroid/")) {
+    if super_desc.is_some_and(|s| s.starts_with("Landroid/") || s.starts_with("android.")) {
         penalty += 35;
         notes.push("extends android.*".to_string());
     }
-    if iface_descs
-        .iter()
-        .any(|s| s.starts_with("Landroid/"))
-    {
+    if iface_descs.iter().any(|s| s.starts_with("Landroid/")) {
         penalty += 15;
         notes.push("implements android.*".to_string());
     }
