@@ -137,6 +137,70 @@ class ApkAnalyzerBridgeTest {
     }
 
     @Test
+    fun `rev E json maps canonical descriptors and app classes`() {
+        val raw = """{
+          "ok": true,
+          "file_name": "reve.apk",
+          "file_size_bytes": 1000,
+          "dex_count": 1,
+          "dex_total_size_bytes": 900,
+          "dexes": [],
+          "native_lib_count": 0,
+          "native_total_size_bytes": 0,
+          "native_libs": [],
+          "class_count": 3,
+          "candidates": [
+            {"class_name":"Calc","method_name":"compute","score":60,"reason":"keyword: compute","package":"com.example.app","full_name":"com.example.app.Calc","is_framework":false,"descriptor":"Lcom/example/app/Calc;"}
+          ],
+          "portability": [
+            {"class_name":"Inner","score":100,"note":"plain","package":"com.example.app","full_name":"com.example.app.Outer${'$'}Inner","is_framework":false,"category":"plain","descriptor":"Lcom/example/app/Outer${'$'}Inner;"}
+          ],
+          "app_classes": [
+            {"descriptor":"Lcom/example/app/ControlSpec;","full_name":"com.example.app.ControlSpec","package":"com.example.app","method_count":35,"category":"plain"}
+          ]
+        }"""
+
+        val report = (ApkAnalyzerBridge.parse(raw) as AnalyzeResult.Success).report
+        assertEquals("Lcom/example/app/Calc;", report.candidates[0].descriptor)
+        assertEquals("Lcom/example/app/Calc;", report.candidates[0].selectionKey)
+        assertEquals("Lcom/example/app/Outer${'$'}Inner;", report.portability[0].selectionKey)
+        assertEquals("Lcom/example/app/ControlSpec;", report.appClasses[0].descriptor)
+        assertEquals("Lcom/example/app/ControlSpec;", report.appClasses[0].selectionKey)
+        assertEquals(35, report.appClasses[0].methodCount)
+        assertEquals("plain", report.appClasses[0].category)
+        assertEquals(true, report.appClasses[0].selectable)
+    }
+
+    @Test
+    fun `legacy json without descriptor falls back to dotted full name`() {
+        val raw = """{
+          "ok": true,
+          "file_name": "old.apk",
+          "file_size_bytes": 1000,
+          "dex_count": 1,
+          "dex_total_size_bytes": 900,
+          "dexes": [],
+          "native_lib_count": 0,
+          "native_total_size_bytes": 0,
+          "native_libs": [],
+          "class_count": 1,
+          "candidates": [
+            {"class_name":"Calc","method_name":"compute","score":60,"reason":"keyword: compute","package":"com.example.app","full_name":"com.example.app.Calc","is_framework":false}
+          ],
+          "portability": [
+            {"class_name":"Calc","score":100,"note":"plain","package":"com.example.app","full_name":"com.example.app.Calc","is_framework":false,"category":"plain"}
+          ]
+        }"""
+
+        val report = (ApkAnalyzerBridge.parse(raw) as AnalyzeResult.Success).report
+        assertEquals("", report.candidates[0].descriptor)
+        assertEquals("Lcom/example/app/Calc;", report.candidates[0].selectionKey)
+        assertEquals("Lcom/example/app/Calc;", report.portability[0].selectionKey)
+        // JSON rev E lama tanpa app_classes → daftar kosong, bukan crash.
+        assertEquals(0, report.appClasses.size)
+    }
+
+    @Test
     fun `android dependent entry badge is explicit`() {
         val entry = PortabilityEntry(
             className = "MainActivity",

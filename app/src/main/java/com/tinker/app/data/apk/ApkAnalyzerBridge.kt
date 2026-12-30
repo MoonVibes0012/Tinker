@@ -89,6 +89,8 @@ object ApkAnalyzerBridge {
                 packageName = o.optString("package"),
                 fullName = o.optString("full_name").ifEmpty { o.optString("class_name") },
                 isFramework = o.optBoolean("is_framework", false),
+                // Field rev E.1 opsional: JSON lama tanpa descriptor → selectionKey menurunkan dari fullName.
+                descriptor = o.optString("descriptor"),
             )
         }
         val portability = jsonArray(root.optJSONArray("portability")).map { o ->
@@ -100,6 +102,7 @@ object ApkAnalyzerBridge {
                 fullName = o.optString("full_name").ifEmpty { o.optString("class_name") },
                 isFramework = o.optBoolean("is_framework", false),
                 category = o.optString("category"),
+                descriptor = o.optString("descriptor"),
             )
         }
         // Field rev E opsional: laporan lama tanpa app_classes tetap aman.

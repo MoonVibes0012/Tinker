@@ -35,4 +35,34 @@ class ApkReportTest {
         assertEquals(0, report.dexCount)
         assertEquals(0, report.nativeLibCount)
     }
+
+    @Test
+    fun `selection key prefers canonical descriptor and falls back to full name`() {
+        val withDescriptor = AppClassCandidate(
+            descriptor = "Lcom/example/Outer\$Inner;",
+            fullName = "com.example.Outer\$Inner",
+            category = "plain",
+        )
+        assertEquals("Lcom/example/Outer\$Inner;", withDescriptor.selectionKey)
+        assertTrue(withDescriptor.selectable)
+
+        val legacy = AppClassCandidate(fullName = "com.example.Legacy", category = "plain")
+        assertEquals("", legacy.descriptor)
+        assertEquals("Lcom/example/Legacy;", legacy.selectionKey)
+        assertTrue(legacy.selectable)
+
+        val framework = AppClassCandidate(fullName = "androidx.foo.Bar", category = "framework")
+        assertEquals(false, framework.selectable)
+
+        val defaultPackage = HotCandidate(className = "Loader", fullName = "Loader")
+        assertEquals("LLoader;", defaultPackage.selectionKey)
+        val portability = PortabilityEntry(className = "Loader", fullName = "Loader")
+        assertEquals("LLoader;", portability.selectionKey)
+        val descriptorWithNoPackage = PortabilityEntry(
+            className = "Loader",
+            fullName = "Loader",
+            descriptor = "LLoader;",
+        )
+        assertEquals("LLoader;", descriptorWithNoPackage.selectionKey)
+    }
 }

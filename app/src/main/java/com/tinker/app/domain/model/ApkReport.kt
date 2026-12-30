@@ -14,6 +14,21 @@ data class DexInfo(
     val classDefs: Int = 0,
 )
 
+/** True bila [s] berbentuk descriptor DEX `L...;` (termasuk class default-package `LFoo;`). */
+fun isDexDescriptor(s: String): Boolean =
+    s.length > 2 && s.startsWith('L') && s.endsWith(';')
+
+/**
+ * `com.foo.Bar` → `Lcom/foo/Bar;` — fallback untuk laporan JSON lama yang
+ * belum membawa field `descriptor` (rev E.1, backward-compatible).
+ */
+fun descriptorFromName(fullName: String, simpleName: String = ""): String {
+    val name = fullName.ifBlank { simpleName }.trim()
+    if (name.isEmpty()) return ""
+    if (isDexDescriptor(name)) return name
+    return "L${name.replace('.', '/')};"
+}
+
 /** Kandidat hot-path hasil heuristik nama (bukan profil runtime). */
 data class HotCandidate(
     val className: String = "",
@@ -26,9 +41,15 @@ data class HotCandidate(
     val fullName: String = "",
     /** True bila package framework/library (skor rendah, label eksplisit). */
     val isFramework: Boolean = false,
+    /** Descriptor DEX asli `Lcom/foo/Bar;` (rev E.1, opsional untuk JSON lama). */
+    val descriptor: String = "",
 ) {
     /** `com.example.app.Calc.compute` — fallback simple name untuk JSON lama. */
     val displayName: String get() = "${fullName.ifEmpty { className }}.$methodName"
+
+    /** Kunci seleksi kanonik: descriptor Rust bila ada, else turunan fullName. */
+    val selectionKey: String
+        get() = if (isDexDescriptor(descriptor)) descriptor else descriptorFromName(fullName, className)
 }
 
 /** Skor portabilitas Rust 0–100 per class (heuristik, lihat README §Rustify T1). */
@@ -44,9 +65,15 @@ data class PortabilityEntry(
     val isFramework: Boolean = false,
     /** `plain` | `android` | `framework` (opsional; kosong untuk JSON lama). */
     val category: String = "",
+    /** Descriptor DEX asli `Lcom/foo/Bar;` (rev E.1, opsional untuk JSON lama). */
+    val descriptor: String = "",
 ) {
     /** Nama lengkap untuk UI; fallback simple name untuk JSON lama. */
     val displayName: String get() = fullName.ifEmpty { className }
+
+    /** Kunci seleksi kanonik: descriptor Rust bila ada, else turunan fullName. */
+    val selectionKey: String
+        get() = if (isDexDescriptor(descriptor)) descriptor else descriptorFromName(fullName, className)
 
     /** Label chip ringkas; framework selalu eksplisit "framework/library". */
     val badge: String
@@ -69,6 +96,17 @@ data class AppClassCandidate(
 ) {
     /** Nama lengkap untuk UI; fallback descriptor. */
     val displayName: String get() = fullName.ifEmpty { descriptor }
+
+    /**
+     * Kunci seleksi kanonik (rev E.1): descriptor DEX dari Rust. Fallback
+     * turunan fullName hanya untuk laporan lama tanpa descriptor.
+     */
+    val selectionKey: String
+        get() = if (isDexDescriptor(descriptor)) descriptor else descriptorFromName(fullName)
+
+    /** True bila kandidat ini layak dipilih untuk blueprint (non-framework). */
+    val selectable: Boolean
+        get() = category != "framework" && selectionKey.isNotEmpty()
 }
 
 /**
