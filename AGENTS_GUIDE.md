@@ -198,6 +198,34 @@ Setelah tiap push, lapor 1–2 kalimat: `Pushed [scope] message — CI: X`.
   `apk_analyzer::tests` (framework/tie-break/JSON) & `log_parser::tests`
   (TinkerLog roundtrip, paging 6000 baris, import gagal tidak merusak buffer).
 
+
+## Catatan rev E (Rustify T2 — Scaffold Generator)
+
+- **Crate baru `scaffold_gen.rs`**: metadata class/method dari id-table DEX
+  yang SAMA dengan T1 (`dex.rs` + `apk_analyzer.rs` — parser tidak ditulis
+  ulang); generator blueprint ZIP (Rust crate `scaffold_native` + kotlin-shell
+  + docs + `blueprint_meta.json`). Stub saja — T3 transpile belum ada.
+- **Kontrak JNI T2**: `generateBlueprint(apkPath, classesCsv)` → JSON sukses
+  `{"ok":true,"zip_path","files",...}` / error
+  `{"ok":false,"code","message","detail","location"}` (envelope BEDA dari T1).
+  CSV = descriptor dipisah **newline** (bukan `;`). Semua dibungkus
+  `catch_unwind` + panic hook Rev B.1.
+- **Sanitasi wajib**: nama class → snake_case identifier; teks DEX untuk
+  komentar di-sanitasi (control char dihapus); anti path traversal di ZIP.
+- **Batas**: 50 class/generate, 64 MiB ZIP, 64 method/class; framework ditolak
+  dua lapis (UI disabled + Rust skip+warning); unknown class → warning, bila
+  semua unknown → error `unknown_class`.
+- **Kotlin**: `BlueprintBridge` (parse JSON T2), `BlueprintState`
+  (Idle/Generating/Ready/Error) terpisah dari `RustifyUiState`, selection
+  descriptor-keyed, reset saat ganti APK/layar, SAF export
+  `CreateDocument("application/zip")` + hapus cache zip setelah export. APK
+  cache TIDAK lagi dihapus setelah T1 — dipakai T2; dibersihkan saat APK baru
+  dipilih / reset.
+- **Tes rev E**: Rust `scaffold_gen::tests` (sanitasi, mapping tipe, resolve
+  proto) + `tests/scaffold_gen.rs` (fixture DEX ber-proto, struktur ZIP,
+  error path, cleanup, regresi T1); Kotlin `BlueprintBridgeTest`,
+  `RustifyViewModelTest` (toggle, batas 50, select-all, reset, error mapping).
+
 ## Dokumen pendamping
 
 - `KNOWLEDGE_GRAPH.md` — peta komponen, edge, ADR, dan batas (snapshot 29 Des 2026).

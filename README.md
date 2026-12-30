@@ -230,6 +230,69 @@ path cache, tahap) — cukup screenshot/clipboard dari HP, tanpa `adb logcat`.
   (validasi > 0 byte, batas 512 MiB), cache lama dibersihkan, file cache
   dihapus di `finally` setelah analisis.
 
+## Rustify T2 — Scaffold Generator (rev E)
+
+Setelah laporan T1 tampil, user memilih class (checkbox pada top-5 hot-path,
+top-5 portabilitas, dan daftar **"Semua kandidat app"** — semua class
+non-framework, maks 50 per generate) lalu menekan **Scaffold Rust**. Native
+`TinkerNative.generateBlueprint(apkPath, classesCsv)` menghasilkan blueprint
+ZIP: **stub/SCAFFOLD, bukan transpile penuh** — signature method cocok dengan
+DEX, body kosong (nilai default), diisi manual atau menunggu T3.
+
+Format `classesCsv`: **satu descriptor class per baris** (`Lcom/foo/Bar;`),
+dipisah newline — bukan `;` karena `;` adalah bagian descriptor. Nama dotted
+(`com.foo.Bar`) juga diterima dan dinormalisasi.
+
+### Isi blueprint ZIP
+
+```
+blueprint/
+├── README.md            ← struktur + tabel mapping + build ringkas
+├── BLUEPRINT.md         ← APK asal, class dipilih, jumlah method, warning
+├── blueprint_meta.json  ← mesin-readable (format_version, classes, warnings)
+├── rust/                ← crate `scaffold_native` (cdylib, jni 0.21)
+│   ├── Cargo.toml, .cargo/config.toml
+│   └── src/{lib,jni_bridge,errors}.rs + classes/<sanitized_class>.rs
+├── kotlin-shell/        ← shell Android minSdk 26 + NativeBridge.kt
+└── docs/BUILD.md        ← cargo-ndk → jniLibs → gradlew assembleDebug
+```
+
+Rust crate hasil generate bisa di-`cargo check` setelah dependensi terunduh
+(NDK perlu hanya saat build ke arm64-v8a). `jni_bridge.rs` berisi
+`nativeHello()` (proof-of-life) + JNI fn untuk method yang **bridgeable**
+(param + return primitif/`String`/`void`); method bertipe objek tetap stub
+Rust murni. Semua JNI fn dibungkus `catch_unwind`.
+
+### Mapping tipe DEX ↔ Rust/Kotlin
+
+| DEX | Rust (stub) | Kotlin |
+|---|---|---|
+| `Z` / `B` / `S` | `bool` / `i8` / `i16` | `Boolean` / `Byte` / `Short` |
+| `I` / `J` | `i32` / `i64` | `Int` / `Long` |
+| `F` / `D` / `C` | `f32` / `f64` / `u16` | `Float` / `Double` / `Char` |
+| `V` | `()` | `Unit` |
+| `Ljava/lang/String;` | `String` | `String` |
+| `[X` | `Vec<...>` (maks kedalaman 2) | `kotlin.Array<...>` |
+| lain / tidak dikenal | `jni::sys::jobject` | `Any?` + dicatat di `unknown_types` |
+
+Stub TIDAK memakai `todo!()` di signature non-Never — nilai default saja
+(`0`, `false`, `String::new()`, `null_mut`), sehingga crate hasil generate
+compile.
+
+### Limitasi (jujur)
+
+- Method body kosong; T3 (transpile penuh) belum ada.
+- Info proto bisa tidak lengkap pada APK obfuscated → stub generik + warning
+  `method tanpa info proto lengkap`.
+- Class framework/library ditolak dua lapis (UI disabled + Rust skip warning).
+- Class tidak ditemukan di APK dilewati + warning; bila SEMUA tidak dikenal →
+  error `unknown_class`.
+- Batas: 50 class/generate, 64 MiB ZIP, 64 method/class.
+- Nama class disanitasi ke identifier valid (`$`, `-`, digit depan) — anti
+  path traversal di ZIP.
+- Error codes: `no_selection`, `too_many_classes`, `invalid_apk`,
+  `unknown_class`, `generate_failed`, `zip_too_large`, `panic`.
+
 ## FastLog (rev D)
 
 Viewer logcat **Rust-accelerated**, 100% offline. Tiga mode dengan batasan
@@ -394,7 +457,7 @@ JVM 17:
 | **B.1** ✅ | Hotfix — parser id-table checked bounds, error `dex_parse_error`/`invalid_archive`/`dex_too_large`, panic hook + detail error di layar |
 | **C** ✅ | FastLog — parser threadtime + ring 100k + filter di Rust, 3 mode (Own/Import/External), paging, benchmark Rust vs Kotlin naive, error card |
 | **D** ✅ | FastLog fixes — Own = logger internal Tinker (tanpa izin), reset state antar mode, External permission-first + filter helper process, error proses terstruktur (kartu error), Import bersih; Rustify T1 polish — exclude/label framework, nama lengkap, tie-break bermakna, skor jujur |
-| **E** | Rustify T2 scaffold + T3 partial transpile (belum dikerjakan) |
+| **E** ✅ | Rustify T2 — scaffold generator: pilih class → blueprint ZIP (Rust stub crate + kotlin-shell + docs), SAF export `.zip`. T3 transpile belum dikerjakan |
 
 > Catatan: rev D **tidak** menambah T2/T3, Room, network, atau menaikkan minSdk. Scaffold T2 / transpile T3 belum dikerjakan.
 
