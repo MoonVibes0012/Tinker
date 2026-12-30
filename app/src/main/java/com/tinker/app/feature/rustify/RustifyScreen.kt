@@ -1,5 +1,6 @@
 package com.tinker.app.feature.rustify
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.ClipData
@@ -98,6 +99,17 @@ fun RustifyScreen(
 
     androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.restoreCachedReport(context) }
 
+    // Rev E.1: back sistem saat laporan/error tampil = tutup laporan (reset penuh
+    // ke Idle: cache APK + laporan dihapus). Back saat Idle/Loading tetap
+    // diteruskan ke MainActivity → kembali ke Home.
+    BackHandler(
+        enabled = state is RustifyUiState.Result || state is RustifyUiState.Error,
+    ) {
+        exportMessage = null
+        selectionNotice = null
+        viewModel.reset(context)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -157,6 +169,11 @@ fun RustifyScreen(
                 blueprintState = blueprintState,
                 selectionNotice = selectionNotice,
                 onExport = { exportLauncher.launch("tinker-apk-report.json") },
+                onChangeApk = {
+                    exportMessage = null
+                    selectionNotice = null
+                    viewModel.reset(context)
+                },
                 onToggle = { key ->
                     selectionNotice =
                         if (viewModel.toggleClass(key)) null else "Maksimal 50 class per generate."
@@ -316,6 +333,7 @@ private fun ResultContent(
     blueprintState: BlueprintState,
     selectionNotice: String?,
     onExport: () -> Unit,
+    onChangeApk: () -> Unit,
     onToggle: (String) -> Unit,
     onClearSelection: () -> Unit,
     onSelectAllApp: () -> Unit,
@@ -323,17 +341,32 @@ private fun ResultContent(
     onSaveZip: () -> Unit,
     onDismissBlueprint: () -> Unit,
 ) {
-    TCard(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = report.fileName.ifEmpty { "APK" },
-            style = TinkerMonoStyle,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.height(Spacing.xs))
-        Text(
-            text = formatBytes(report.fileSizeBytes),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+    // Header laporan + aksi "Ganti APK" (rev E.1): reset laporan, pilihan,
+    // blueprint, dan cache APK → kembali ke state awal layar Rustify.
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+    ) {
+        TCard(modifier = Modifier.weight(1f)) {
+            Text(
+                text = report.fileName.ifEmpty { "APK" },
+                style = TinkerMonoStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(Spacing.xs))
+            Text(
+                text = formatBytes(report.fileSizeBytes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        TButton(
+            text = "Ganti APK",
+            onClick = onChangeApk,
+            variant = TButtonVariant.Ghost,
         )
     }
 
@@ -483,10 +516,10 @@ private fun ResultContent(
             color = MaterialTheme.colorScheme.error,
         )
     }
-    if (cachedApkPath == null && selectedClasses.isEmpty()) {
+    if (cachedApkPath == null) {
         Spacer(Modifier.height(Spacing.xs))
         Text(
-            text = "Pilih ulang APK untuk mengaktifkan Scaffold Rust (blueprint perlu berkas asli).",
+            text = "Salinan APK tidak ada di cache — ketuk \"Ganti APK\" lalu pilih ulang APK untuk mengaktifkan Scaffold Rust.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
