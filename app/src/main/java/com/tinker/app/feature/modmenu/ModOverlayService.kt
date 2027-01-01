@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.os.Build
@@ -66,6 +67,7 @@ class ModOverlayService : Service() {
     private var fabParams: WindowManager.LayoutParams? = null
     private var panel: ModOverlayPanel? = null
     private var panelParams: WindowManager.LayoutParams? = null
+    private var edgeHandle: View? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -88,8 +90,9 @@ class ModOverlayService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                val before = stateHolder.state
                 val next = stateHolder.dispatch(OverlayEvent.Restore)
-                applyState(if (next == OverlayPanelState.Floating) "restore" else null)
+                applyState(if (next != before) "restore" else null)
                 return START_NOT_STICKY
             }
 
@@ -150,6 +153,8 @@ class ModOverlayService : Service() {
 
     override fun onDestroy() {
         removePanel()
+        edgeHandle?.let { removeView(it) }
+        edgeHandle = null
         fabView?.let { removeView(it) }
         fabView = null
         fabParams = null
@@ -203,7 +208,19 @@ class ModOverlayService : Service() {
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(contentIntent)
+            .addAction(0, "Show floating button", servicePendingIntent(ModOverlayContract.ACTION_RESTORE, 1))
+            .addAction(0, "Stop", servicePendingIntent(ModOverlayContract.ACTION_STOP, 2))
             .build()
+    }
+
+    private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(this, ModOverlayService::class.java).setAction(action)
+        return PendingIntent.getService(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     // ── Floating button ────────────────────────────────────────────────────
@@ -243,6 +260,7 @@ class ModOverlayService : Service() {
             stopSelf()
             return
         }
+        addEdgeHandle()
         // Pulihkan posisi terakhir dari DataStore (bila ada).
         serviceScope.launch {
             val saved = runCatching { positionStore.load() }.getOrNull() ?: return@launch
@@ -313,6 +331,46 @@ class ModOverlayService : Service() {
         }
     }
 
+    // ── Edge handle fallback (state Hidden) ────────────────────────────────
+
+    /**
+     * Handle transparan 8×40dp di tepi kanan layar. Hanya terlihat saat state
+     * Hidden; tap → Restore (Floating). Fallback bila notifikasi ditolak/tidak muncul.
+     */
+    private fun addEdgeHandle() {
+        val handle = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            contentDescription = "Pulihkan tombol Mod Menu"
+            visibility = View.GONE
+            setOnClickListener { onEdgeHandleTap() }
+        }
+        val params = WindowManager.LayoutParams(
+            dp(8),
+            dp(40),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            x = 0
+            y = 0
+        }
+        try {
+            windowManager.addView(handle, params)
+            edgeHandle = handle
+            handle.visibility = if (OverlayStateMachine.isEdgeHandleVisible(stateHolder.state)) View.VISIBLE else View.GONE
+        } catch (e: Exception) {
+            edgeHandle = null
+            TinkerLog.e("ModOverlay", "gagal menambah edge handle: ${e.message}")
+        }
+    }
+
+    private fun onEdgeHandleTap() {
+        val before = stateHolder.state
+        val next = stateHolder.dispatch(OverlayEvent.Restore)
+        applyState(if (next != before) "restore" else null)
+    }
+
     private fun onFabTap() {
         val before = stateHolder.state
         val next = stateHolder.dispatch(OverlayEvent.Tap)
@@ -329,6 +387,7 @@ class ModOverlayService : Service() {
     private fun applyState(transition: String?) {
         val state = stateHolder.state
         fabView?.visibility = if (OverlayStateMachine.isFabVisible(state)) View.VISIBLE else View.INVISIBLE
+        edgeHandle?.visibility = if (OverlayStateMachine.isEdgeHandleVisible(state)) View.VISIBLE else View.GONE
         applyPanelState(state)
         if (transition != null) TinkerLog.i("ModOverlay", "$transition · state=$state")
     }
