@@ -10,7 +10,7 @@ Tiga fitur: **Rustify** (analisis APK → blueprint Rust), **FastLog** (logcat v
 ## What
 
 - **Design system** — token warna paper/ink/accent/mint, tipografi Fraunces + Inter + JetBrains Mono, radius & spacing 4dp
-- **Home** — wordmark "Tinker", subtitle "oprek app-mu", 3 kartu fitur (Rustify, FastLog, Submodul Rust rev F), gear → Settings
+- **Home** — wordmark "Tinker", subtitle "oprek app-mu", 4 kartu fitur (Rustify, FastLog, Submodul Rust rev F, Mod Menu rev G), gear → Settings
 - **Rustify T1** — pilih APK via SAF (mime APK), analisis offline di Rust, laporan: stat 2×2, top-5 kandidat hot-path, top-5 skor portabilitas (nama lengkap + label framework/library, kandidat app diprioritaskan), Export JSON
 - **FastLog** — 3 mode: Own = log internal Tinker (tanpa izin, selalu jalan) · Import dump `.txt` via SAF (ring 100k, filter Rust) · External PID app lain (butuh grant `READ_LOGS` via adb — cek izin dulu, banner jelas); filter level/pid/search, footer statistik per mode, benchmark Rust vs Kotlin naive, kartu error terstruktur dengan detail JSON
 - **Submodul Rust (rev F)** — pilih APK target via SAF (scan ABI ringan Kotlin) → pilih modul `opt` (arm64-v8a) → JNI `insertModuleUnsigned` menyisipkan `libtinker_opt.so` (STORED, align 16 KB) + `assets/tinker_modules/opt/module.json` → `ModuleSigner` (apksig, v1 + v2, minSdk 26) → simpan `.apk` via SAF. Lihat [§Submodul Rust](#submodul-rust-rev-f)
@@ -18,7 +18,8 @@ Tiga fitur: **Rustify** (analisis APK → blueprint Rust), **FastLog** (logcat v
 - **Icons** — Sparkle adaptive icon + monochrome layer (themed icon Android 13+)
 - **Splash** — Sparkle di atas `paper` (core-splashscreen, fallback API 26–30)
 - **Native** — crate Rust `tinker_native` (cdylib): `jniHello()` smoke + `analyzeApk(path) -> JSON` + `log*` FastLog + `generateBlueprint` (T2) + `insertModuleUnsigned` (rev F); crate terpisah `native/rust-modules/opt` → `libtinker_opt.so` (modul prebuilt, rev F)
-- **CI** — 4 job: `unit-test`, `build-native`, `build-module-opt` (artifact `tinker-module-opt`), `build-apk` (artifact APK debug `tinker-revF-debug-apk`, sudah berisi aset modul)
+- **Mod Menu (rev G)** — overlay debug untuk app **milik sendiri** yang mengintegrasikan Modbridge SDK: 3 mode (Auto discover / Preset / Custom), target Terpasang atau APK file (preview), floating button coral + panel toggle, self-demo 2 toggle (`verbose_log`, `fastlog_mono_dp`). Lihat [§Mod Menu (rev G)](#mod-menu-rev-g)
+- **CI** — 4 job: `unit-test`, `build-native`, `build-module-opt` (artifact `tinker-module-opt`), `build-apk` (artifact APK debug `tinker-revG-debug-apk`, sudah berisi aset modul + Modbridge)
 
 ## Structure
 
@@ -652,6 +653,183 @@ berkas, path cache, id modul, ukuran) bisa dilihat dan disalin dari kartu error.
   `SubmoduleBridgeTest` (8), `ModuleCatalogTest` (5), `SubmoduleApkTest` (10),
   `SubmoduleViewModelTest` (25).
 
+## Mod Menu (rev G)
+
+**Framing jujur.** Mod Menu adalah **overlay debug untuk app MILIK SENDIRI** yang sudah
+mengintegrasikan Modbridge SDK. Bukan untuk modifikasi app pihak ketiga; tidak ada bypass
+IAP/DRM/lisensi; 100% offline. Istilah "mod menu" mengikuti konvensi developer (mirip remote
+config / debug drawer / admin panel lokal) — bukan cheat menu.
+
+- Bridge = `ContentProvider` kecil dengan permission `signature` Tinker + schema toggle di
+  meta-data manifest. **Bukan** `/proc/<pid>/mem`, bukan `ptrace`, bukan hook lintas-UID.
+- "Auto discover" = scan metadata Modbridge di app target (`PackageManager` untuk app
+  terpasang, `getPackageArchiveInfo` untuk APK non-installed). **Bukan** scan memori.
+- App target harus ditandatangani dengan kunci Tinker (keystore `p12` rev F). Tanpa itu,
+  sistem menolak akses provider (signature permission).
+- Real-time reaction: Modbridge PUT menulis nilai; **app target wajib observe** perubahan
+  (Flow / SharedPreferences listener / DataStore). Overlay tidak mem-force-state app; dia
+  hanya mengirim nilai baru.
+
+### Modbridge SDK
+
+Manifest Tinker (sudah terpasang):
+
+```xml
+<permission android:name="com.tinker.permission.MODBRIDGE"
+            android:protectionLevel="signature"/>
+```
+
+Manifest app target (SDK snippet ada di `app/src/main/assets/modbridge/sdk/`):
+
+```xml
+<uses-permission android:name="com.tinker.permission.MODBRIDGE"/>
+<provider android:name=".modbridge.ModbridgeProvider"
+          android:authorities="${applicationId}.tinker.modbridge"
+          android:exported="true"
+          android:permission="com.tinker.permission.MODBRIDGE"/>
+<meta-data android:name="com.tinker.modbridge.schema"
+           android:value='{"v":1,"name":"MyApp","toggles":[
+             {"id":"debug_log","type":"bool","label":"Verbose log","default":false},
+             {"id":"fps_cap","type":"int","label":"FPS cap","min":30,"max":120,"default":60},
+             {"id":"speed","type":"float","label":"Speed x","min":0.5,"max":3.0,"default":1.0},
+             {"id":"mode","type":"enum","label":"Mode","values":["normal","debug","bench"],"default":"normal"}
+           ]}'/>
+```
+
+URI contract (`content://<pkg>.tinker.modbridge/...`):
+
+| URI | Method | Arti |
+|-----|--------|------|
+| `/ping` | GET | `{ok:true,v:1,name:"..."}` — cek bridge hidup |
+| `/schema` | GET | schema JSON lengkap (mirror meta-data, bisa dibaca runtime) |
+| `/toggles` | GET | `{id: value, ...}` semua toggle (default + override) |
+| `/toggles/<id>` | GET | nilai satu toggle |
+| `/toggles/<id>` | PUT | body `{"value": ...}` → `{ok:true}` atau `{ok:false,error:"..."}` |
+
+Respons query berupa matrix cursor satu kolom `json` berisi JSON di atas. `update()` dengan
+nilai tidak valid / id tidak dikenal / route salah → `IllegalArgumentException` (diteruskan
+ke overlay sebagai "Gagal set <id>: ..." + revert UI).
+
+Isi snippet SDK (`assets/modbridge/sdk/`, disalin lewat tombol **Salin SDK** di layar):
+
+- `TinkerModBridge.kt` — helper `observe()` (ContentObserver → `Flow`), parser schema,
+  validator nilai, dan template `abstract class TinkerModBridgeProvider` (thread-safe).
+- `README.md` — cara integrasi (2 baris manifest + 1 class provider + deklarasi toggle +
+  observe).
+- `example/ExampleModbridgeProvider.kt`, `example/ExampleConsumer.kt` — contoh minimal
+  (referensi, tidak di-compile di Tinker).
+
+### Self-demo Tinker
+
+Tinker mendeklarasikan provider sendiri di `com.tinker.app.tinker.modbridge` dengan 2 toggle
+yang **benar-benar** memengaruhi Tinker (ditandai chip "Demo" di daftar target):
+
+| Toggle | Tipe | Default | Efek nyata |
+|--------|------|---------|------------|
+| `verbose_log` | bool | `false` | `true` → `TinkerLog.v()` ikut mencatat event verbose (detail); `false` → hanya event penting |
+| `fastlog_mono_dp` | int 10–18 | `13` | Ukuran font mono baris daftar log FastLog (runtime, real-time via `StateFlow`); fallback ke DataStore/Settings `monoFontSizeSp` bila belum pernah di-set |
+
+Nilai disimpan di `SharedPreferences("tinker_modbridge")` lewat `ModbridgeEngine`
+(`synchronized`, `commit()`), schema di meta-data manifest identik dengan
+`ModbridgeSelf.schema`. Karena app yang sama, permission signature tidak memicu prompt.
+
+### Layar Mod Menu
+
+- **Kartu Target** — tab **Terpasang** (query launcher intent via `<queries>`, **tanpa**
+  `QUERY_ALL_PACKAGES`; Tinker sendiri di atas dengan chip "Demo") dan tab **APK file** (SAF
+  `OpenDocument`, salin ke `cacheDir/modmenu/`, `getPackageArchiveInfo(GET_META_DATA)`).
+  - Installed + bridge ada → "Modbridge terdeteksi — N toggle" + chip "Apply tersedia".
+  - Installed tanpa bridge → "App belum pakai Modbridge SDK" + tombol "Salin SDK".
+  - APK file + schema ada → "Preview: N toggle (schema only — install dulu untuk apply)" +
+    tombol "Install dulu" (FileProvider `modmenu.files` → intent VIEW `application/vnd.android.package-archive` ke installer sistem).
+  - APK file tanpa schema → "APK belum punya Modbridge SDK" + tombol "Salin SDK".
+  - APK file: verifikasi signature (`GET_SIGNING_CERTIFICATES` API 28+ /
+    `GET_SIGNATURES` API 26–27, SHA-256 cert dibanding cert Tinker) → cocok / "Signature
+    berbeda — apply mungkin ditolak".
+- **Kartu Mode** — 3 chip: **Auto discover** (default schema), **Preset** (tersimpan per
+  target di `filesDir/modmenu/modmenu_presets_<pkg>.json`), **Custom** (template Verbose /
+  Performance / Minimal dari `assets/modbridge/templates.json`, match by id; toggle yang
+  tidak ada di target di-skip + catatan "Template akan set X dari Y toggle; Z tidak
+  tersedia"; editor manual bool switch / int slider / float slider 1 desimal / enum chip;
+  "Simpan sebagai preset" dengan nama).
+- **Mulai Overlay** — gate izin: `Settings.canDrawOverlays` (kalau false → buka
+  `ACTION_MANAGE_OVERLAY_PERMISSION`), API 33+ minta `POST_NOTIFICATIONS` (kalau ditolak →
+  tetap boleh mulai + pesan "Notifikasi ditolak — gunakan edge handle untuk restore setelah
+  Hide" + edge handle aktif). Service start foreground → launch app target (hanya untuk
+  target terpasang).
+- **Back sistem** saat overlay running → dialog "Hentikan overlay?" → stop + state Idle.
+- Kartu peringatan: "Overlay untuk testing/debug app milik sendiri; tidak untuk app pihak
+  ketiga."
+
+### Overlay service
+
+- `ModOverlayService` — foreground service (`foregroundServiceType="specialUse"`, property
+  `PROPERTY_SPECIAL_USE_FGS_SUBTYPE="overlay debug tool"`, permission
+  `FOREGROUND_SERVICE_SPECIAL_USE`). Channel `mod_overlay`, notifikasi "Mod Menu · <target>"
+  / "Overlay aktif · tap untuk kembali" dengan aksi **Show floating button** (restore) dan
+  **Stop**. API 34+ memakai `ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE`.
+- **Floating button** 56dp oval coral `#E76F51` + ikon Sparkle putih `ic_mod_sparkle`,
+  `TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_FOCUSABLE`, gravity `TOP|START`, draggable; posisi
+  disimpan ke DataStore (`modmenu_overlay_x`, `modmenu_overlay_y`) dan dipulihkan saat
+  service start. Tap (bukan drag) → toggle panel.
+- **Panel** kartu paper `#FBF8F3` radius 20dp border 1dp `#E7E1D8`: header "Mod Menu ·
+  <target>", kontrol per tipe (bool Switch coral, int SeekBar, float SeekBar 0.1, enum
+  chip), tombol "Sembunyikan" + "Tutup menu". Setiap perubahan → `ContentResolver.update`
+  ke provider target di coroutine IO; error → pesan "Gagal set <id>: ..." + toast + revert
+  UI ke nilai sebelumnya.
+- **State machine** (`OverlayStateMachine`, diuji JVM): `Hidden ↔ Floating ↔ Expanded`.
+  Hide (dari Expanded) → tombol INVISIBLE + edge handle transparan 8×40dp di tepi layar;
+  tap edge handle atau aksi notifikasi → Restore → Floating. Close → Floating. Stop →
+  service berhenti, overlay hilang, layar Mod Menu kembali Idle.
+- Semua transisi (start, expand, close, hide, restore, toggle set, stop, error) dicatat ke
+  `TinkerLog` (event FastLog own live).
+
+### Manifest & permission rev G
+
+- Tinker: `SYSTEM_ALERT_WINDOW`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`,
+  `POST_NOTIFICATIONS`, permission signature `com.tinker.permission.MODBRIDGE`, provider
+  self-demo, service `ModOverlayService`, FileProvider `modmenu.files` (khusus cache APK),
+  `<queries>` launcher intent. Tidak ada permission berbahaya lain yang ditambah.
+- Ikon: `ic_mod_menu.xml` (kartu Home, tile 40dp rounded 12dp accent-soft `#F4A261`),
+  `ic_mod_sparkle.xml` (floating button).
+
+### Tes rev G
+
+Kotlin JVM `./gradlew testDebugUnitTest` — **222 tes** (naik dari 146; +76):
+
+| Test | Jumlah | Fokus |
+|------|--------|-------|
+| `ModbridgeSchemaTest` | 18 | parser schema bool/int/float/enum, default, min/max, values, invalid → error, sanitize/merge |
+| `ModbridgeEngineTest` | 10 | contract query ping/schema/toggles/single, update set, validasi, self-provider + manifest, `resolveFastLogMonoDp` |
+| `ModbridgeSdkAssetsTest` | 3 | asset snippet SDK lengkap + README + contoh |
+| `ModPresetStoreTest` | 9 | save/list/delete/persist, `targetVersionCode`, `createdAt`, nama aman |
+| `ModMenuViewModelTest` | 27 | pilih target, signature check, scan schema, 3 mode → computed values, permission gate, POST_NOTIFICATIONS fallback, reset/ganti target, config round-trip |
+| `ModOverlayStateMachineTest` | 7 | transisi Hidden↔Floating↔Expanded, edge handle restore path, visibility |
+| `HomeUiStateTest` | 1 | kartu ke-4 Mod Menu |
+| `TinkerLogTest` | 7 | +1 tes gating verbose |
+
+Rust tidak disentuh: `cargo test` 95 (native) + 5 (opt), `clippy -D warnings` tetap.
+
+### Limitasi jujur (rev G)
+
+- Hanya untuk app yang **ditandatangani kunci Tinker** dan memakai Modbridge SDK. App pihak
+  ketiga tanpa SDK hanya menampilkan "Belum pakai Modbridge SDK" — tidak ada tombol apply.
+- APK non-installed = **preview schema only**; apply & react butuh target terpasang dan
+  berjalan.
+- Reaksi real-time bergantung pada target yang observe perubahan; overlay hanya menulis
+  nilai lewat `ContentResolver.update`, tidak memaksa state internal app.
+- Bukan memory scan, bukan ptrace, bukan hook lintas-UID, bukan transpile bytecode (T3),
+  tidak ada bypass IAP/DRM/lisensi.
+- `verbose_log` hanya menambah event `TinkerLog.v` (detail alur internal Tinker), bukan
+  mengubah level logcat sistem. `fastlog_mono_dp` hanya mengubah ukuran font baris daftar
+  log FastLog (bukan seluruh UI mono lain).
+- `POST_NOTIFICATIONS` ditolak → aksi notifikasi "Show floating button"/"Stop" tidak
+  muncul; restore memakai edge handle transparan, stop lewat back di layar Mod Menu.
+- Posisi tombol dipulihkan saat service start, bukan auto-start setelah reboot (mulai
+  manual dari layar Mod Menu).
+- Signature APK non-installed dibandingkan dengan sertifikat Tinker yang sedang terpasang;
+  kalau Tinker di-build ulang dengan kunci berbeda, pembanding ikut berubah.
+
 ## Roadmap
 
 | Rev | Isi |
@@ -664,6 +842,7 @@ berkas, path cache, id modul, ukuran) bisa dilihat dan disalin dari kartu error.
 | **E** ✅ | Rustify T2 — scaffold generator: pilih class → blueprint ZIP (Rust stub crate + kotlin-shell + docs), SAF export `.zip`. T3 transpile belum dikerjakan |
 | **E.1** ✅ | Hotfix T2 — descriptor kanonik di report T1, restore laporan tidak lagi menghapus `cachedApkPath` (tombol "Scaffold Rust" aktif setelah centang), hitungan terpilih + Batalkan pilihan, Ganti APK/back reset laporan + cache, state generate anti-nyangkut |
 | **F** ✅ | Submodul Rust — crate modul `tinker_opt` (`opt`) + artifact CI `tinker-module-opt`, inserter ZIP Rust (`insertModuleUnsigned`, `.so` STORED align 16 KB, buang signature lama, aturan ABI arm64-v8a), re-sign `apksig` v1+v2 dengan keystore personal debug, layar Submodul Rust + kartu ke-3 Home (`ic_module`) |
+| **G** ✅ | Mod Menu — overlay debug app sendiri: Modbridge SDK (ContentProvider permission signature + schema meta-data), self-provider Tinker (`verbose_log`, `fastlog_mono_dp`), layar 3 mode (Auto discover / Preset / Custom) + target Terpasang/APK, overlay FGS `specialUse` (FAB coral draggable + panel + edge handle + notifikasi), kartu ke-4 Home (`ic_mod_menu`) |
 
 > Catatan: rev D **tidak** menambah T2/T3, Room, network, atau menaikkan minSdk. Rev F =
 > Submodul Rust (bukan transpile T3 — T3 tetap belum dikerjakan). minSdk tetap 26; FastLog,
