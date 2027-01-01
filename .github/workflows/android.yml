@@ -131,7 +131,7 @@ jobs:
   build-apk:
     name: build-apk
     runs-on: ubuntu-latest
-    needs: [unit-test, build-native]
+    needs: [unit-test, build-native, build-module-opt]
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -179,14 +179,39 @@ jobs:
           cp target/aarch64-linux-android/release/libtinker_native.so ../../app/src/main/jniLibs/arm64-v8a/
           file ../../app/src/main/jniLibs/arm64-v8a/libtinker_native.so
 
+      - name: Download artifact modul opt (tinker-module-opt)
+        uses: actions/download-artifact@v4
+        with:
+          name: tinker-module-opt
+          path: module-artifact
+
+      - name: Letakkan modul opt di assets + tulis module.json (size/sha256 nyata)
+        run: |
+          mkdir -p app/src/main/assets/modules/arm64-v8a
+          cp module-artifact/libtinker_opt.so app/src/main/assets/modules/arm64-v8a/libtinker_opt.so
+          ./tools/build-modules.sh --meta
+          cat app/src/main/assets/modules/opt/module.json
+
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Assemble debug APK
         run: ./gradlew --no-daemon assembleDebug
 
+      - name: Verifikasi asset modul terkemas di APK
+        run: |
+          APK="$(ls app/build/outputs/apk/debug/*.apk | head -1)"
+          echo "APK: $APK"
+          LISTING="$(unzip -l "$APK")"
+          for entry in \
+            assets/modules/arm64-v8a/libtinker_opt.so \
+            assets/modules/opt/module.json; do
+            echo "$LISTING" | grep -q " $entry\$" || { echo "HILANG: $entry"; exit 1; }
+          done
+          echo "$LISTING" | grep -E "assets/modules/"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tinker-revE1-debug-apk
+          name: tinker-revF-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
