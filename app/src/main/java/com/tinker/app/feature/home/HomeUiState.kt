@@ -26,5 +26,10 @@ data class HomeUiState(
             title = "Submodul Rust",
             description = "Sisipkan modul .so ke APK + re-sign",
         ),
+        FeatureCard(
+            id = "modmenu",
+            title = "Mod Menu",
+            description = "Overlay debug app sendiri · 3 mode",
+        ),
     ),
 )

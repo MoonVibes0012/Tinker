@@ -34,12 +34,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tinker.app.R
 import com.tinker.app.core.ui.primitives.TCard
+import com.tinker.app.core.ui.theme.AccentSoft
 import com.tinker.app.core.ui.theme.RadiusButton
 import com.tinker.app.core.ui.theme.Spacing
 
 /**
- * Home — wordmark "Tinker" + subtitle "oprek app-mu" + 3 kartu fitur
- * (Rustify, FastLog, Submodul Rust rev F) + gear bottom-right → Settings.
+ * Home — wordmark "Tinker" + subtitle "oprek app-mu" + 4 kartu fitur
+ * (Rustify, FastLog, Submodul Rust rev F, Mod Menu rev G) + gear bottom-right → Settings.
  */
 @Composable
 fun HomeScreen(
@@ -47,6 +48,7 @@ fun HomeScreen(
     onOpenFastLog: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSubmodule: () -> Unit,
+    onOpenModMenu: () -> Unit,
     viewModel: HomeViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -56,11 +58,12 @@ fun HomeScreen(
         onOpenFastLog = onOpenFastLog,
         onOpenSettings = onOpenSettings,
         onOpenSubmodule = onOpenSubmodule,
+        onOpenModMenu = onOpenModMenu,
     )
 }
 
 /** Gaya visual kartu fitur di Home (ikon + warna tile). */
-private enum class HomeCardStyle { Rustify, FastLog, Submodule }
+private enum class HomeCardStyle { Rustify, FastLog, Submodule, ModMenu }
 
 @Composable
 private fun HomeContent(
@@ -69,6 +72,7 @@ private fun HomeContent(
     onOpenFastLog: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSubmodule: () -> Unit,
+    onOpenModMenu: () -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -100,6 +104,7 @@ private fun HomeContent(
                 val style = when (card.id) {
                     "rustify" -> HomeCardStyle.Rustify
                     "submodule" -> HomeCardStyle.Submodule
+                    "modmenu" -> HomeCardStyle.ModMenu
                     else -> HomeCardStyle.FastLog
                 }
                 FeatureCardItem(
@@ -108,13 +113,14 @@ private fun HomeContent(
                     container = if (style == HomeCardStyle.Rustify) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
-                        // paper-2 untuk FastLog & Submodul Rust (rev F).
+                        // paper-2 untuk FastLog, Submodul Rust (rev F) & Mod Menu (rev G).
                         MaterialTheme.colorScheme.surfaceVariant
                     },
                     onClick = when (style) {
                         HomeCardStyle.Rustify -> onOpenRustify
                         HomeCardStyle.FastLog -> onOpenFastLog
                         HomeCardStyle.Submodule -> onOpenSubmodule
+                        HomeCardStyle.ModMenu -> onOpenModMenu
                     },
                 )
                 if (index != state.features.lastIndex) {
@@ -157,12 +163,15 @@ private fun FeatureCardItem(
             val tileColor = when (style) {
                 // Rev F: tile ikon modul = ink (#1F2933) di atas kartu paper-2.
                 HomeCardStyle.Submodule -> MaterialTheme.colorScheme.onBackground
+                // Rev G: tile Mod Menu = accent-soft (#F4A261).
+                HomeCardStyle.ModMenu -> AccentSoft
                 else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
             }
+            val tileSize = if (style == HomeCardStyle.ModMenu) 40.dp else 48.dp
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(RadiusButton))
+                    .size(tileSize)
+                    .clip(RoundedCornerShape(if (style == HomeCardStyle.ModMenu) 12.dp else RadiusButton))
                     .background(tileColor),
                 contentAlignment = Alignment.Center,
             ) {
@@ -182,6 +191,11 @@ private fun FeatureCardItem(
                         painter = painterResource(R.drawable.ic_module),
                         contentDescription = null,
                         modifier = Modifier.size(26.dp),
+                    )
+                    HomeCardStyle.ModMenu -> Image(
+                        painter = painterResource(R.drawable.ic_mod_menu),
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }

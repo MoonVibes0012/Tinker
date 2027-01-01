@@ -21,12 +21,13 @@ import com.tinker.app.core.ui.theme.Motion
 import com.tinker.app.core.ui.theme.TinkerTheme
 import com.tinker.app.feature.fastlog.FastLogScreen
 import com.tinker.app.feature.home.HomeScreen
+import com.tinker.app.feature.modmenu.ModMenuScreen
 import com.tinker.app.feature.rustify.RustifyScreen
 import com.tinker.app.feature.settings.SettingsScreen
 import com.tinker.app.feature.submodule.SubmoduleScreen
 
-/** 5 layar (rev A + rev F Submodul Rust) — navigasi `when(screen)`, tanpa Compose Navigation. */
-enum class TinkerScreen { Home, Rustify, FastLog, Settings, Submodule }
+/** 6 layar (rev A + rev F Submodul Rust + rev G Mod Menu) — navigasi `when(screen)`, tanpa Compose Navigation. */
+enum class TinkerScreen { Home, Rustify, FastLog, Settings, Submodule, ModMenu }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,12 +74,14 @@ fun TinkerNav() {
                 onOpenFastLog = { screen = TinkerScreen.FastLog },
                 onOpenSettings = { screen = TinkerScreen.Settings },
                 onOpenSubmodule = { screen = TinkerScreen.Submodule },
+                onOpenModMenu = { screen = TinkerScreen.ModMenu },
             )
 
             TinkerScreen.Rustify -> RustifyScreen(onBack = { screen = TinkerScreen.Home })
             TinkerScreen.FastLog -> FastLogScreen(onBack = { screen = TinkerScreen.Home })
             TinkerScreen.Settings -> SettingsScreen(onBack = { screen = TinkerScreen.Home })
             TinkerScreen.Submodule -> SubmoduleScreen(onBack = { screen = TinkerScreen.Home })
+            TinkerScreen.ModMenu -> ModMenuScreen(onBack = { screen = TinkerScreen.Home })
         }
     }
 }
