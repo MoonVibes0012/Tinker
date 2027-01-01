@@ -227,4 +227,17 @@ class ModbridgeEngineTest {
         val parsed = ModbridgeJson.parseSchema(meta!!)
         assertEquals(Result.Success(ModbridgeSelf.schema), parsed)
     }
+
+    @Test fun fastLogMonoDpUsesOverrideAndFallsBackToSettings() {
+        // Belum pernah di-set → fallback Settings/DataStore.
+        assertEquals(15, ModbridgeSelf.resolveFastLogMonoDp(emptyMap(), fallbackSp = 15))
+        // Override provider menang atas fallback.
+        val override = mapOf(ModbridgeSelf.TOGGLE_FASTLOG_MONO_DP to ModValue.IntValue(17))
+        assertEquals(17, ModbridgeSelf.resolveFastLogMonoDp(override, fallbackSp = 15))
+        // Nilai di luar 10..18 di-clamp; tipe salah diabaikan → fallback.
+        val tooBig = mapOf(ModbridgeSelf.TOGGLE_FASTLOG_MONO_DP to ModValue.IntValue(99))
+        assertEquals(18, ModbridgeSelf.resolveFastLogMonoDp(tooBig, fallbackSp = 15))
+        val wrongType = mapOf(ModbridgeSelf.TOGGLE_FASTLOG_MONO_DP to ModValue.BoolValue(true))
+        assertEquals(15, ModbridgeSelf.resolveFastLogMonoDp(wrongType, fallbackSp = 15))
+    }
 }

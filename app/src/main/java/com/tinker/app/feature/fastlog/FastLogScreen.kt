@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tinker.app.R
@@ -62,6 +63,10 @@ import com.tinker.app.core.ui.primitives.TCard
 import com.tinker.app.core.ui.primitives.TChip
 import com.tinker.app.core.ui.theme.Spacing
 import com.tinker.app.core.ui.theme.TinkerMonoStyle
+import com.tinker.app.core.di.AppModule
+import com.tinker.app.data.prefs.TinkerPrefs
+import com.tinker.app.modbridge.ModValue
+import com.tinker.app.modbridge.ModbridgeSelf
 import com.tinker.app.data.logcat.BenchmarkOutcome
 import com.tinker.app.data.logcat.LogLevels
 import com.tinker.app.domain.model.LogEntry
@@ -84,6 +89,13 @@ fun FastLogScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    // Rev G self-demo: ukuran font mono daftar log mengikuti toggle Modbridge
+    // `fastlog_mono_dp` (real-time via StateFlow); fallback ke Settings/DataStore.
+    val modOverrides by ModbridgeSelf.overrides.collectAsStateWithLifecycle()
+    val prefs by remember(context) { AppModule.prefsStore(context).prefs }
+        .collectAsStateWithLifecycle(initialValue = TinkerPrefs())
+    val monoDp = ModbridgeSelf.resolveFastLogMonoDp(modOverrides, prefs.monoFontSizeSp)
 
     val pickDumpLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -188,7 +200,7 @@ fun FastLogScreen(
             if (state.entries.isEmpty()) {
                 EmptyState(state)
             } else {
-                LogList(state = state, onLoadOlder = viewModel::loadOlder)
+                LogList(state = state, onLoadOlder = viewModel::loadOlder, monoDp = monoDp)
             }
         }
 
@@ -515,7 +527,7 @@ private fun Controls(
 // ── Log list ───────────────────────────────────────────────────────────────
 
 @Composable
-private fun LogList(state: FastLogUiState, onLoadOlder: () -> Unit) {
+private fun LogList(state: FastLogUiState, onLoadOlder: () -> Unit, monoDp: Int) {
     val listState = rememberLazyListState()
     val lastSeq = state.entries.lastOrNull()?.seq
 
@@ -541,13 +553,13 @@ private fun LogList(state: FastLogUiState, onLoadOlder: () -> Unit) {
             }
         }
         items(items = state.entries, key = { it.seq }) { entry ->
-            LogRow(entry)
+            LogRow(entry, monoDp)
         }
     }
 }
 
 @Composable
-private fun LogRow(entry: LogEntry) {
+private fun LogRow(entry: LogEntry, monoDp: Int) {
     val levelColor = FastLogColors.of(entry.level)
     val levelWeight = FastLogColors.weightOf(entry.level)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -587,9 +599,12 @@ private fun LogRow(entry: LogEntry) {
             }
         }
     }
+    val rowStyle = remember(monoDp) {
+        TinkerMonoStyle.copy(fontSize = monoDp.sp, lineHeight = (monoDp * 1.46f).sp)
+    }
     Text(
         text = text,
-        style = TinkerMonoStyle,
+        style = rowStyle,
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = LogRowPadding),

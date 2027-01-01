@@ -28,6 +28,16 @@ object ModbridgeSelf {
     const val DEFAULT_MONO_DP = 13
     const val PREFS_NAME = "tinker_modbridge"
 
+    /**
+     * Ukuran font mono efektif untuk daftar log FastLog: override `fastlog_mono_dp`
+     * dari provider bila ada (di-clamp 10..18), kalau belum pernah di-set pakai
+     * fallback Settings/DataStore (`monoFontSizeSp`).
+     */
+    fun resolveFastLogMonoDp(overrides: Map<String, ModValue>, fallbackSp: Int): Int {
+        val value = (overrides[TOGGLE_FASTLOG_MONO_DP] as? ModValue.IntValue)?.value ?: return fallbackSp
+        return value.coerceIn(MIN_MONO_DP, MAX_MONO_DP)
+    }
+
     /** Schema self-provider — harus identik dengan meta-data manifest. */
     val schema: ModbridgeSchema = ModbridgeSchema(
         version = ModbridgeSchema.VERSION,
