@@ -4,7 +4,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.PixelFormat
@@ -17,16 +19,24 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.ImageView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.tinker.app.MainActivity
 import com.tinker.app.R
+import android.net.Uri
 import com.tinker.app.core.log.TinkerLog
+import com.tinker.app.core.util.Result
+import com.tinker.app.modbridge.ModValue
+import com.tinker.app.modbridge.ModbridgeContract
+import com.tinker.app.modbridge.ModbridgeJson
+import com.tinker.app.modbridge.ModbridgeSchema
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /**
@@ -50,8 +60,12 @@ class ModOverlayService : Service() {
     private val stateHolder = OverlayStateHolder(OverlayPanelState.Floating)
 
     private var config: ModOverlayConfig? = null
+    private var schema: ModbridgeSchema? = null
+    private val currentValues = LinkedHashMap<String, ModValue>()
     private var fabView: ImageView? = null
     private var fabParams: WindowManager.LayoutParams? = null
+    private var panel: ModOverlayPanel? = null
+    private var panelParams: WindowManager.LayoutParams? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -90,6 +104,9 @@ class ModOverlayService : Service() {
                 }
                 val firstStart = fabView == null
                 config = parsed
+                schema = resolveSchema(parsed)
+                currentValues.clear()
+                currentValues.putAll(schema?.merge(parsed.values) ?: parsed.values)
                 startForegroundCompat(parsed)
                 if (firstStart) {
                     addFloatingButton()
@@ -100,9 +117,14 @@ class ModOverlayService : Service() {
                     )
                     TinkerLog.i(
                         "ModOverlay",
-                        "start · ${parsed.targetPackage} · edgeFallback=${parsed.edgeFallback}",
+                        "start · ${parsed.targetPackage} · ${currentValues.size} toggle · edgeFallback=${parsed.edgeFallback}",
                     )
                 } else {
+                    // Config baru saat service sudah jalan: bangun ulang panel bila terbuka.
+                    if (panel != null) {
+                        removePanel()
+                        applyPanelState(stateHolder.state)
+                    }
                     TinkerLog.i("ModOverlay", "config diperbarui · ${parsed.targetPackage}")
                 }
                 return START_NOT_STICKY
@@ -127,6 +149,7 @@ class ModOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        removePanel()
         fabView?.let { removeView(it) }
         fabView = null
         fabParams = null
@@ -291,11 +314,18 @@ class ModOverlayService : Service() {
     }
 
     private fun onFabTap() {
+        val before = stateHolder.state
         val next = stateHolder.dispatch(OverlayEvent.Tap)
-        applyState(if (next == OverlayPanelState.Expanded) "expand" else "close")
+        applyState(
+            when {
+                next == OverlayPanelState.Expanded -> "expand"
+                before == OverlayPanelState.Expanded -> "close"
+                else -> null
+            },
+        )
     }
 
-    /** Terapkan state ke view (FAB; panel ditambahkan di [applyPanelState]). */
+    /** Terapkan state ke view: FAB terlihat/INVISIBLE + panel terbuka/tertutup. */
     private fun applyState(transition: String?) {
         val state = stateHolder.state
         fabView?.visibility = if (OverlayStateMachine.isFabVisible(state)) View.VISIBLE else View.INVISIBLE
@@ -303,13 +333,135 @@ class ModOverlayService : Service() {
         if (transition != null) TinkerLog.i("ModOverlay", "$transition · state=$state")
     }
 
-    /** Hook panel (diisi oleh ModOverlayPanel pada commit berikut). */
     private fun applyPanelState(state: OverlayPanelState) {
-        // Panel UI + edge handle dipasang di sini.
+        if (OverlayStateMachine.isPanelVisible(state)) {
+            if (panel == null) addPanel()
+        } else {
+            removePanel()
+        }
+    }
+
+    private fun addPanel() {
+        val s = schema
+        if (s == null) {
+            TinkerLog.w("ModOverlay", "schema target tidak tersedia → panel tidak dibuka")
+            return
+        }
+        val screen = currentScreenSize()
+        val panelWidth = minOf(dp(312), (screen.x - dp(24)).coerceAtLeast(dp(200)))
+        val maxContent = (screen.y - dp(280)).coerceAtLeast(dp(160))
+        val built = ModOverlayPanel(
+            context = this,
+            targetLabel = config?.targetLabel ?: "Target",
+            schema = s,
+            initialValues = currentValues,
+            onSet = { id, value -> setToggle(id, value) },
+            onHide = { onHideRequested() },
+            onClose = { onCloseRequested() },
+            maxContentHeightPx = maxContent,
+        )
+        val params = WindowManager.LayoutParams(
+            panelWidth,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        positionPanelParams(params, panelWidth, screen)
+        try {
+            windowManager.addView(built.view, params)
+            panel = built
+            panelParams = params
+        } catch (e: Exception) {
+            panel = null
+            panelParams = null
+            TinkerLog.e("ModOverlay", "gagal menambah panel: ${e.message}")
+        }
+    }
+
+    private fun removePanel() {
+        panel?.let { removeView(it.view) }
+        panel = null
+        panelParams = null
+    }
+
+    private fun onHideRequested() {
+        val before = stateHolder.state
+        val next = stateHolder.dispatch(OverlayEvent.Hide)
+        if (next != before) applyState("hide") else applyState(null)
+    }
+
+    private fun onCloseRequested() {
+        val before = stateHolder.state
+        val next = stateHolder.dispatch(OverlayEvent.Close)
+        if (next != before) applyState("close") else applyState(null)
+    }
+
+    private fun positionPanelParams(params: WindowManager.LayoutParams, width: Int, screen: Point) {
+        val fab = fabParams
+        val x = when {
+            fab == null -> dp(12)
+            fab.x > screen.x / 2 -> fab.x - width - dp(8)
+            else -> fab.x + fab.width + dp(8)
+        }
+        params.x = x.coerceIn(0, (screen.x - width).coerceAtLeast(0))
+        val y = fab?.y ?: dp(96)
+        params.y = y.coerceIn(dp(8), (screen.y - dp(260)).coerceAtLeast(0))
     }
 
     private fun repositionPanel() {
-        // Posisi panel mengikuti FAB (diisi saat panel tersedia).
+        val view = panel?.view ?: return
+        val params = panelParams ?: return
+        positionPanelParams(params, params.width, currentScreenSize())
+        runCatching { windowManager.updateViewLayout(view, params) }
+    }
+
+    // ── Set toggle lewat provider target ───────────────────────────────────
+
+    private fun setToggle(id: String, value: ModValue) {
+        val cfg = config ?: return
+        serviceScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val uri = Uri.parse(ModbridgeContract.toggle(cfg.targetPackage, id))
+                    val body = ModbridgeJson.encodePutValue(value)
+                    val values = ContentValues().apply { put(ModbridgeContract.VALUE_JSON, body) }
+                    contentResolver.update(uri, values, null, null)
+                }
+            }
+            outcome.onSuccess { rows ->
+                if (rows > 0) {
+                    currentValues[id] = value
+                    panel?.clearError()
+                    TinkerLog.i("ModOverlay", "toggle set · $id=$value")
+                } else {
+                    failToggle(id, "provider menolak perubahan (0 baris)")
+                }
+            }.onFailure { e ->
+                failToggle(id, e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    /** Error (SecurityException / IllegalArgumentException / FileNotFoundException / lain): toast + revert UI. */
+    private fun failToggle(id: String, message: String) {
+        val text = "Gagal set $id: $message"
+        val previous = currentValues[id] ?: schema?.toggle(id)?.defaultValue
+        if (previous != null) panel?.setValue(id, previous)
+        panel?.showError(text)
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+        TinkerLog.e("ModOverlay", text)
+    }
+
+    private fun resolveSchema(cfg: ModOverlayConfig): ModbridgeSchema? {
+        cfg.schemaJson?.let { json ->
+            (ModbridgeJson.parseSchema(json) as? Result.Success)?.data?.let { return it }
+        }
+        return runCatching {
+            val ai = packageManager.getApplicationInfo(cfg.targetPackage, PackageManager.GET_META_DATA)
+            val raw = ai.metaData?.getString(ModbridgeContract.META_DATA_SCHEMA) ?: return null
+            (ModbridgeJson.parseSchema(raw) as? Result.Success)?.data
+        }.getOrNull()
     }
 
     private fun savePosition(x: Int, y: Int) {

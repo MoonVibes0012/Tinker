@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.tinker.app.core.log.TinkerLog
 import com.tinker.app.core.util.Result
 import com.tinker.app.modbridge.ModValue
+import com.tinker.app.modbridge.ModbridgeJson
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -357,6 +358,7 @@ class ModMenuViewModel(
             targetLabel = target.label,
             values = values,
             edgeFallback = edgeFallback,
+            schemaJson = target.schema?.let { ModbridgeJson.schemaToJson(it) },
         )
         _uiState.update { it.copy(starting = true) }
         try {

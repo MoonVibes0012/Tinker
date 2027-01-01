@@ -164,12 +164,15 @@ data class ModOverlayConfig(
     val targetLabel: String,
     val values: Map<String, ModValue>,
     val edgeFallback: Boolean,
+    /** Schema target (JSON) supaya panel overlay tahu tipe/batas tiap toggle. */
+    val schemaJson: String? = null,
 ) {
     fun toJson(): String {
         val root = JSONObject()
         root.put("targetPackage", targetPackage)
         root.put("targetLabel", targetLabel)
         root.put("edgeFallback", edgeFallback)
+        if (!schemaJson.isNullOrBlank()) root.put("schemaJson", schemaJson)
         val v = JSONObject()
         for ((k, value) in values) v.put(k, value.toJsonAny())
         root.put("values", v)
@@ -191,6 +194,7 @@ data class ModOverlayConfig(
                 targetLabel = root.optString("targetLabel", root.getString("targetPackage")),
                 values = values,
                 edgeFallback = root.optBoolean("edgeFallback", false),
+                schemaJson = root.optString("schemaJson", "").takeIf { it.isNotBlank() },
             )
         }
     }

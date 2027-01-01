@@ -683,9 +683,11 @@ class ModMenuViewModelTest {
                 "mode" to ModValue.EnumValue("bench"),
             ),
             edgeFallback = true,
+            schemaJson = ModbridgeSelf.schemaJson,
         )
         val parsed = ModOverlayConfig.parse(cfg.toJson())
         assertEquals(cfg, parsed)
         assertNotNull(parsed.values["fastlog_mono_dp"])
+        assertEquals(com.tinker.app.core.util.Result.Success(ModbridgeSelf.schema), com.tinker.app.modbridge.ModbridgeJson.parseSchema(parsed.schemaJson!!))
     }
 }
