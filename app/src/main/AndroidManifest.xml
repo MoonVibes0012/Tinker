@@ -47,6 +47,17 @@
             android:exported="true"
             android:permission="com.tinker.permission.MODBRIDGE" />
 
+        <!-- Rev G: FileProvider khusus APK target Mod Menu (cacheDir/modmenu) → system installer. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.modmenu.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/modmenu_file_paths" />
+        </provider>
+
         <meta-data
             android:name="com.tinker.modbridge.schema"
             android:value='{"v":1,"name":"Tinker","toggles":[{"id":"verbose_log","type":"bool","label":"Verbose log","default":false},{"id":"fastlog_mono_dp","type":"int","label":"FastLog mono font (dp)","default":13,"min":10,"max":18}]}' />
