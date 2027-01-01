@@ -38,14 +38,15 @@ import com.tinker.app.core.ui.theme.RadiusButton
 import com.tinker.app.core.ui.theme.Spacing
 
 /**
- * Home — wordmark "Tinker" + subtitle "oprek app-mu" + 2 kartu fitur (Rustify, FastLog)
- * + gear bottom-right → Settings.
+ * Home — wordmark "Tinker" + subtitle "oprek app-mu" + 3 kartu fitur
+ * (Rustify, FastLog, Submodul Rust rev F) + gear bottom-right → Settings.
  */
 @Composable
 fun HomeScreen(
     onOpenRustify: () -> Unit,
     onOpenFastLog: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSubmodule: () -> Unit,
     viewModel: HomeViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -54,8 +55,12 @@ fun HomeScreen(
         onOpenRustify = onOpenRustify,
         onOpenFastLog = onOpenFastLog,
         onOpenSettings = onOpenSettings,
+        onOpenSubmodule = onOpenSubmodule,
     )
 }
+
+/** Gaya visual kartu fitur di Home (ikon + warna tile). */
+private enum class HomeCardStyle { Rustify, FastLog, Submodule }
 
 @Composable
 private fun HomeContent(
@@ -63,6 +68,7 @@ private fun HomeContent(
     onOpenRustify: () -> Unit,
     onOpenFastLog: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSubmodule: () -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -91,16 +97,25 @@ private fun HomeContent(
             Spacer(Modifier.height(Spacing.xl))
 
             state.features.forEachIndexed { index, card ->
-                val isRustify = card.id == "rustify"
+                val style = when (card.id) {
+                    "rustify" -> HomeCardStyle.Rustify
+                    "submodule" -> HomeCardStyle.Submodule
+                    else -> HomeCardStyle.FastLog
+                }
                 FeatureCardItem(
                     card = card,
-                    isRustify = isRustify,
-                    container = if (isRustify) {
+                    style = style,
+                    container = if (style == HomeCardStyle.Rustify) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
+                        // paper-2 untuk FastLog & Submodul Rust (rev F).
                         MaterialTheme.colorScheme.surfaceVariant
                     },
-                    onClick = if (isRustify) onOpenRustify else onOpenFastLog,
+                    onClick = when (style) {
+                        HomeCardStyle.Rustify -> onOpenRustify
+                        HomeCardStyle.FastLog -> onOpenFastLog
+                        HomeCardStyle.Submodule -> onOpenSubmodule
+                    },
                 )
                 if (index != state.features.lastIndex) {
                     Spacer(Modifier.height(Spacing.md))
@@ -129,7 +144,7 @@ private fun HomeContent(
 @Composable
 private fun FeatureCardItem(
     card: FeatureCard,
-    isRustify: Boolean,
+    style: HomeCardStyle,
     container: Color,
     onClick: () -> Unit,
 ) {
@@ -139,24 +154,33 @@ private fun FeatureCardItem(
         onClick = onClick,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val tileColor = when (style) {
+                // Rev F: tile ikon modul = ink (#1F2933) di atas kartu paper-2.
+                HomeCardStyle.Submodule -> MaterialTheme.colorScheme.onBackground
+                else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
+            }
             Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(RoundedCornerShape(RadiusButton))
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)),
+                    .background(tileColor),
                 contentAlignment = Alignment.Center,
             ) {
-                if (isRustify) {
-                    Image(
+                when (style) {
+                    HomeCardStyle.Rustify -> Image(
                         painter = painterResource(R.drawable.ic_sparkle),
                         contentDescription = null,
                         modifier = Modifier.size(32.dp),
                     )
-                } else {
-                    Icon(
+                    HomeCardStyle.FastLog -> Icon(
                         painter = painterResource(R.drawable.ic_log),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(26.dp),
+                    )
+                    HomeCardStyle.Submodule -> Image(
+                        painter = painterResource(R.drawable.ic_module),
+                        contentDescription = null,
                         modifier = Modifier.size(26.dp),
                     )
                 }

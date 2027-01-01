@@ -21,5 +21,10 @@ data class HomeUiState(
             title = "FastLog",
             description = "Logcat Rust-accelerated: live app ini + import dump",
         ),
+        FeatureCard(
+            id = "submodule",
+            title = "Submodul Rust",
+            description = "Sisipkan modul .so ke APK + re-sign",
+        ),
     ),
 )

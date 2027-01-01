@@ -552,6 +552,8 @@ class SubmoduleViewModelTest {
         h.vm.insert()
         assertEquals(1, h.inserted.size)
         assertEquals(1, h.signed.size)
+        // Pilihan modul dikunci saat bukan Idle.
+        assertFalse(h.vm.selectModule("opt"))
     }
 
     @Test
@@ -590,17 +592,20 @@ class SubmoduleViewModelTest {
     }
 
     @Test
-    fun pilih_apk_baru_reset_hasil_lama_dan_mempertahankan_pilihan_modul() {
+    fun pilih_apk_baru_reset_hasil_lama_dan_pilihan_modul() {
         val h = harness()
         h.done()
         assertEquals("opt", h.vm.selectedModuleId.value)
-        // APK baru: onApkPicked → state hasil lama langsung di-reset ke Idle.
+        // APK baru: onApkPicked → hasil lama + pilihan modul langsung di-reset.
         recorder.source = writeZip("baru.apk", listOf("AndroidManifest.xml"))
         h.vm.onApkPicked("content://test/baru.apk")
         assertEquals(SubmoduleUiState.Idle, h.vm.uiState.value)
         val apk = h.vm.apkState.value as TargetApkState.Ready
         assertEquals("baru.apk", apk.apk.displayName)
-        assertEquals("opt", h.vm.selectedModuleId.value)
+        assertNull(h.vm.selectedModuleId.value)
+        assertFalse(canInsert(apk, null, h.vm.modules.value, h.vm.uiState.value))
+        // Pilih ulang modul → tombol aktif kembali.
+        assertTrue(h.vm.selectModule("opt"))
         assertTrue(canInsert(apk, "opt", h.vm.modules.value, h.vm.uiState.value))
     }
 

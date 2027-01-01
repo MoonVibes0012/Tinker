@@ -104,9 +104,10 @@ class SubmoduleViewModel(
     }
 
     /**
-     * URI APK target dari SAF (string `content://...`). State hasil/error lama di-reset ke [SubmoduleUiState.Idle],
-     * APK lama (dan seluruh isi folder kerja) diganti salinan baru; pilihan
-     * modul dipertahankan. Diabaikan saat [SubmoduleUiState.Inserting].
+     * URI APK target dari SAF (string `content://...`). State hasil/error lama
+     * di-reset ke [SubmoduleUiState.Idle], pilihan modul dikosongkan, APK lama
+     * (dan seluruh isi folder kerja) diganti salinan baru lewat [copyFn].
+     * Diabaikan saat [SubmoduleUiState.Inserting].
      */
     fun onApkPicked(uri: String) {
         if (_uiState.value is SubmoduleUiState.Inserting) return
@@ -114,6 +115,7 @@ class SubmoduleViewModel(
         val seq = pickSeq
         pickJob?.cancel()
         _uiState.value = SubmoduleUiState.Idle
+        _selectedModuleId.value = null
         _apkState.value = TargetApkState.Copying
         pickJob = viewModelScope.launch {
             try {
@@ -143,9 +145,12 @@ class SubmoduleViewModel(
         }
     }
 
-    /** Pilih modul dari katalog; `false` bila id tidak ada / sedang menyisipkan. */
+    /**
+     * Pilih modul dari katalog; `false` bila phase bukan [SubmoduleUiState.Idle]
+     * (sedang menyisipkan / hasil / error) atau id tidak ada di katalog.
+     */
     fun selectModule(id: String): Boolean {
-        if (_uiState.value is SubmoduleUiState.Inserting) return false
+        if (_uiState.value !is SubmoduleUiState.Idle) return false
         if (_modules.value.none { it.id == id }) return false
         _selectedModuleId.value = id
         return true
