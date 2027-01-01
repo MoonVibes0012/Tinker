@@ -12,6 +12,15 @@
         android:name="android.permission.READ_LOGS"
         tools:ignore="ProtectedPermissions" />
 
+    <!--
+      Rev G Modbridge: permission signature Tinker. Hanya app yang ditandatangani
+      dengan kunci yang sama yang boleh membaca/menulis toggle (channel jujur,
+      bukan memory access/hooking).
+    -->
+    <permission
+        android:name="com.tinker.permission.MODBRIDGE"
+        android:protectionLevel="signature" />
+
     <application
         android:name=".TinkerApp"
         android:allowBackup="true"
@@ -30,6 +39,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Rev G self-demo: provider Modbridge Tinker (verbose_log + fastlog_mono_dp). -->
+        <provider
+            android:name=".modbridge.ModbridgeProvider"
+            android:authorities="${applicationId}.tinker.modbridge"
+            android:exported="true"
+            android:permission="com.tinker.permission.MODBRIDGE" />
+
+        <meta-data
+            android:name="com.tinker.modbridge.schema"
+            android:value='{"v":1,"name":"Tinker","toggles":[{"id":"verbose_log","type":"bool","label":"Verbose log","default":false},{"id":"fastlog_mono_dp","type":"int","label":"FastLog mono font (dp)","default":13,"min":10,"max":18}]}' />
     </application>
 
 </manifest>

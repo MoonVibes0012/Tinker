@@ -33,10 +33,25 @@ object TinkerLog {
     @Volatile
     internal var tidProvider: () -> Long = { Thread.currentThread().id }
 
+    /** Rev G: verbose_log (Modbridge self-provider) — default false = hanya event penting. */
+    @Volatile
+    private var verboseEnabled: Boolean = false
+
+    fun setVerbose(enabled: Boolean) {
+        verboseEnabled = enabled
+    }
+
+    fun isVerbose(): Boolean = verboseEnabled
+
     fun d(tag: String, message: String) = emit('D', tag, message)
     fun i(tag: String, message: String) = emit('I', tag, message)
     fun w(tag: String, message: String) = emit('W', tag, message)
     fun e(tag: String, message: String) = emit('E', tag, message)
+
+    /** Event verbose (level V) — hanya dicatat bila toggle `verbose_log` aktif. */
+    fun v(tag: String, message: String) {
+        if (verboseEnabled) emit('V', tag, message)
+    }
 
     /** Format + simpan + teruskan ke sink (bila ada). Aman dari thread mana pun. */
     fun emit(level: Char, tag: String, message: String) {
@@ -75,6 +90,7 @@ object TinkerLog {
             buffer.clear()
             sink = null
         }
+        verboseEnabled = false
     }
 
     /** Format satu baris threadtime — murni, diuji di JVM. */

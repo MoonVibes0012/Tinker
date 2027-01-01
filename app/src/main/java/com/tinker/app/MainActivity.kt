@@ -33,6 +33,7 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         TinkerLog.i("Lifecycle", "MainActivity onCreate")
+        TinkerLog.v("Lifecycle", "splash selesai · content dipasang")
         setContent {
             TinkerTheme {
                 TinkerNav()
