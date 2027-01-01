@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ikon floating button: Sparkle (path launcher foreground) putih paper #FBF8F3, background transparan. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FBF8F3"
+        android:pathData="M12,4.44 C12.56,8.89 15.11,11.44 19.56,12 C15.11,12.56 12.56,15.11 12,19.56 C11.44,15.11 8.89,12.56 4.44,12 C8.89,11.44 11.44,8.89 12,4.44 Z" />
+</vector>

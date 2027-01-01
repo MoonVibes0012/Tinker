@@ -12,6 +12,12 @@
         android:name="android.permission.READ_LOGS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- Rev G Mod Menu: overlay debug untuk app milik sendiri. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!--
       Rev G Modbridge: permission signature Tinker. Hanya app yang ditandatangani
       dengan kunci yang sama yang boleh membaca/menulis toggle (channel jujur,
@@ -46,6 +52,16 @@
             android:authorities="${applicationId}.tinker.modbridge"
             android:exported="true"
             android:permission="com.tinker.permission.MODBRIDGE" />
+
+        <!-- Rev G: overlay service (FAB + panel) — foreground specialUse. -->
+        <service
+            android:name=".feature.modmenu.ModOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="overlay debug tool" />
+        </service>
 
         <!-- Rev G: FileProvider khusus APK target Mod Menu (cacheDir/modmenu) → system installer. -->
         <provider
