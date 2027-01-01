@@ -2,6 +2,7 @@ package com.tinker.app.feature.modmenu
 
 import com.tinker.app.modbridge.ModValue
 import com.tinker.app.modbridge.ModbridgeJson
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,6 +46,7 @@ data class ModPresetFile(
  */
 class ModPresetStore(
     private val dir: File,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
     private val mutex = Mutex()
@@ -99,7 +101,7 @@ class ModPresetStore(
         next
     }
 
-    private suspend fun readLocked(targetPackage: String): ModPresetFile = withContext(Dispatchers.IO) {
+    private suspend fun readLocked(targetPackage: String): ModPresetFile = withContext(ioDispatcher) {
         val file = fileFor(targetPackage)
         if (!file.isFile) return@withContext ModPresetFile(targetPackage = targetPackage, targetVersionCode = 0L, presets = emptyList())
         val text = runCatching { file.readText() }.getOrNull()
@@ -107,7 +109,7 @@ class ModPresetStore(
         parse(targetPackage, text)
     }
 
-    private suspend fun writeLocked(data: ModPresetFile) = withContext(Dispatchers.IO) {
+    private suspend fun writeLocked(data: ModPresetFile) = withContext(ioDispatcher) {
         dir.mkdirs()
         val file = fileFor(data.targetPackage)
         val tmp = File(dir, file.name + ".tmp")
