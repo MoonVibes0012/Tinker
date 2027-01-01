@@ -17,6 +17,10 @@ native/rust/target/
 # Native libs are built by CI from native/rust — jangan di-commit
 app/src/main/jniLibs/
 
+# Modul Rust prebuilt (rev F) — .so dibangun CI / tools/build-modules.sh, jangan di-commit
+native/rust-modules/*/target/
+app/src/main/assets/modules/**/*.so
+
 # Secrets
 .env
 .env.*

@@ -82,6 +82,52 @@ jobs:
       - name: Build native (arm64-v8a, release)
         run: cd native/rust && cargo ndk -t arm64-v8a build --release
 
+  build-module-opt:
+    name: build-module-opt
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/rust-modules/opt
+
+      - name: Ensure Android NDK
+        run: |
+          if [ -z "${ANDROID_NDK_HOME:-}" ] && ! ls "$ANDROID_HOME"/ndk/* >/dev/null 2>&1; then
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            for i in 1 2 3; do
+              yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+              "$SDKMANAGER" "ndk;${ANDROID_NDK_VERSION}" >/dev/null 2>&1 && break
+              echo "NDK install attempt $i gagal — retry 20 s"; sleep 20
+            done
+          fi
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Clippy + tests (host) modul opt
+        run: |
+          cd native/rust-modules/opt
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
+      - name: Build modul opt (arm64-v8a, release → libtinker_opt.so)
+        run: cd native/rust-modules/opt && cargo ndk -t arm64-v8a build --release
+
+      - name: Upload artifact tinker-module-opt
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinker-module-opt
+          path: native/rust-modules/opt/target/aarch64-linux-android/release/libtinker_opt.so
+          if-no-files-found: error
+
   build-apk:
     name: build-apk
     runs-on: ubuntu-latest

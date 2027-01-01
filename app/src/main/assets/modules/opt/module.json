@@ -1,0 +1,15 @@
+{
+  "id": "opt",
+  "name": "Optimization helper",
+  "version": "0.1.0",
+  "abi": "arm64-v8a",
+  "size": 305864,
+  "sha256": "65d1d4a4d8b84a7ab0ac16dfe08b7d97f4e9da1e1f0f47db2f9d5a4860430af9",
+  "exports": [
+    "tinker_opt_version (C ABI)",
+    "OptBridge.ping",
+    "OptBridge.checksum",
+    "OptBridge.fastEquals",
+    "JNI_OnLoad"
+  ]
+}
