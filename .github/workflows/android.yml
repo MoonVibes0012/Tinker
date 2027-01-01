@@ -204,7 +204,10 @@ jobs:
           LISTING="$(unzip -l "$APK")"
           for entry in \
             assets/modules/arm64-v8a/libtinker_opt.so \
-            assets/modules/opt/module.json; do
+            assets/modules/opt/module.json \
+            assets/modbridge/templates.json \
+            assets/modbridge/sdk/README.md \
+            assets/modbridge/sdk/TinkerModBridge.kt; do
             echo "$LISTING" | grep -q " $entry\$" || { echo "HILANG: $entry"; exit 1; }
           done
           echo "$LISTING" | grep -E "assets/modules/"
@@ -212,6 +215,6 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tinker-revF-debug-apk
+          name: tinker-revG-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
