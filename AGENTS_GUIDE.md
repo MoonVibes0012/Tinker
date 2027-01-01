@@ -28,7 +28,7 @@ git commit -m "[scope] deskripsi singkat"
 ```
 
 - 1 commit = 1 logical unit — jangan gabung 5 layar dalam 1 commit.
-- Scope ∈ `{repo, ci, build, theme, icon, splash, home, settings, rustify, fastlog, rust, nav, docs, fix}`.
+- Scope ∈ `{repo, ci, build, theme, icon, splash, home, settings, rustify, fastlog, submodule, rust, nav, docs, fix}`.
 - Contoh: `[icon] add sparkle vector + adaptive icon XML`.
 - Commit salah → commit baru `[fix] ...` — **JANGAN amend** commit yang sudah di-push.
 
@@ -54,7 +54,9 @@ Setelah tiap push, lapor 1–2 kalimat: `Pushed [scope] message — CI: X`.
 ## Aturan keras
 
 - **Token tidak pernah** masuk file, commit message, log, atau chat. Pakai env var `GH_TOKEN` / credential helper.
-- Jangan commit `local.properties`, `.env`, `app/src/main/jniLibs/`, `native/rust/target/`.
+- Jangan commit `local.properties`, `.env`, `app/src/main/jniLibs/`, `native/rust/target/`,
+  `native/rust-modules/*/target/`, atau `.so` hasil build modul
+  (`app/src/main/assets/modules/**/*.so`) — semuanya di `.gitignore` (rev F).
 - Jangan hardcode warna/dp di layar — pakai token `TinkerTheme` (`colorScheme`, `Spacing`, `Radius`).
 - Jangan tambah library tanpa alasan — jaga APK ramping.
 
@@ -256,6 +258,58 @@ Setelah tiap push, lapor 1–2 kalimat: `Pushed [scope] message — CI: X`.
   warnings`; `./gradlew --no-daemon testDebugUnitTest` (93 tes). CI fork tetap
   dipicu manual via `workflow_dispatch` (push ke fork tidak memicu workflow).
 - **Artefak CI baru**: `tinker-revE1-debug-apk`.
+
+## Catatan rev F (Submodul Rust — sisipkan modul .so + re-sign)
+
+- **Lingkup**: fitur baru saja. Tidak menyentuh FastLog, Rustify, Settings, design token,
+  atau minSdk 26. Home hanya menambah kartu ke-3 + navigasi `TinkerScreen.Submodule`.
+- **Modul `opt`** (`native/rust-modules/opt`, cdylib → `libtinker_opt.so`): Rust murni,
+  `tinker_opt_version()` (C ABI) + `OptBridge.ping`/`checksum`/`fastEquals` (JNI opsional) +
+  `JNI_OnLoad` minimal (JNI_VERSION_1_6). `tools/build-modules.sh` membangun via
+  `cargo ndk -t arm64-v8a build --release`, menyalin `.so` ke
+  `app/src/main/assets/modules/arm64-v8a/` (gitignored), dan menulis `module.json`
+  (`--meta` = hitung ulang dari `.so` yang ada). Job CI `build-module-opt` → artifact
+  `tinker-module-opt`; job `build-apk` men-download artifact, menyalin `.so`, `--meta`,
+  lalu memverifikasi `assets/modules/arm64-v8a/libtinker_opt.so` +
+  `assets/modules/opt/module.json` terkemas di APK. Artifact APK: `tinker-revF-debug-apk`.
+- **Rust `module_inserter.rs`**: JNI `insertModuleUnsigned(apkPath, moduleId,
+  moduleSoPath, moduleJsonPath)`. JSON flat sukses/gagal; code `not_apk`,
+  `invalid_archive`, `abi_unsupported`, `module_missing`, `zip_write_failed`, `io_error`,
+  `panic`. Aturan ABI: ada lib selain arm64-v8a dan tidak ada arm64-v8a → ditolak; tanpa
+  native lib → boleh. ZIP baru `unsigned-<ts>.apk` di folder APK input; entri asli disalin
+  dengan method kompresi sama; signature lama (`META-INF/*.SF`, `*.RSA`, `*.DSA`, `*.EC`,
+  `MANIFEST.MF`) dibuang; `.so` STORED dengan offset data align 16384 byte (extra field);
+  `assets/tinker_modules/opt/module.json` deflate; duplikat → `replaced_existing`; cap
+  input + 64 MiB; file `.part` dibersihkan saat error. `catch_unwind` + panic hook; tanpa
+  `unwrap`/`expect` di jalur data.
+- **Signing** (`ModuleSigner.kt`, apksig 8.5.2 pure Java): keystore PKCS12
+  `assets/signing/tinker-module-signer.p12` (alias `tinker-module`, password
+  `tinker-module-debug` — **bukan secret**, hanya debug/personal, terdokumentasi di kode +
+  README). v1 + v2 aktif (v3/v4 off), `minSdkVersion 26`, `libraryPageAlignmentBytes`
+  16384. Verifikasi ganda `ApkVerifier`: platform 21 (v1 + v2) dan 26 (v2), plus cert
+  signer harus sama dengan cert keystore. Gagal → `sign_failed`; unsigned antara dihapus.
+- **Kotlin data** (`data/submodule/`): `SubmoduleBridge` (parse JSON flat + fallback
+  envelope `error` T1), `ModuleCatalog` (baca `module.json` via `SubmoduleEnv`),
+  `SubmoduleEnv`/`AndroidSubmoduleEnv` (cacheDir + assets), `SubmoduleApk` (scan ABI
+  `java.util.zip`, salin SAF ke `cacheDir/submodule/picked-<ts>.apk`, simpan, cleanup).
+  Path & URI di VM memakai String supaya bisa diuji JVM tanpa Android.
+- **UI** (`feature/submodule/`): `SubmoduleUiState` (Idle/Inserting/Done/Failed + `canInsert`
+  + `canSave`), `SubmoduleErrorDetail`, `SubmoduleViewModel`, `SubmoduleScreen`. Alur:
+  pilih APK → scan ABI → pilih modul → "Sisipkan Modul" (insert → sign → Done) → "Simpan
+  APK (.apk)" via SAF CreateDocument (cache signed dihapus di `finally`) / "Ganti APK".
+  Back sistem: Done/Failed → reset ke Idle; Inserting ditahan; Idle → Home (BackHandler
+  MainActivity). Pilih APK baru me-reset hasil/error + pilihan modul; pilihan modul hanya
+  bisa diubah saat phase Idle. Kartu peringatan memuat batas jujur (re-sign → uninstall + data hilang,
+  tidak bisa update Play, signature check bisa menolak; modul hanya aktif jika app target
+  `System.loadLibrary("tinker_opt")`/JNI; APK arbitrary dapat `.so` inert; hanya
+  arm64-v8a; `opt` = Optimization helper, bukan klaim speedup).
+- **Ikon** `res/drawable/ic_module.xml` persis spesifikasi (Socket + Module): path stroke
+  `#F4A261` 1.8, body fill `#FBF8F3`, socket `#E76F51`. Kartu Home ke-3: paper-2
+  (`surfaceVariant`), tile ikon ink (`onBackground` = #1F2933), ikon `ic_module` tanpa tint.
+- **Gate lokal**: `cargo test` di `native/rust` (95 tes) + `native/rust-modules/opt`
+  (5 tes); clippy bersih; `./gradlew --no-daemon testDebugUnitTest` (146 tes, 0 gagal).
+- **CI fork** dipicu manual via `workflow_dispatch` setiap push. Laporan akhir memuat head,
+  link run CI fork, status PR #1.
 
 ## Dokumen pendamping
 
