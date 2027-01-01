@@ -5,11 +5,13 @@
 //! rev B.1: panic hook global — pesan + lokasi panic disimpan supaya JNI
 //! bisa mengembalikan detail ke UI (tanpa perlu `adb logcat`).
 //! rev C: `log_parser` (FastLog).
+//! rev F: `module_inserter` (Submodul Rust — sisip `.so` + metadata ke APK).
 
 pub mod apk_analyzer;
 pub mod dex;
 pub mod jni_bridge;
 pub mod log_parser;
+pub mod module_inserter;
 pub mod scaffold_gen;
 
 use std::panic::PanicHookInfo;

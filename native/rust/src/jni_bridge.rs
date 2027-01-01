@@ -245,3 +245,51 @@ pub extern "system" fn Java_com_tinker_app_TinkerNative_generateBlueprint(
     });
     emit_json(&mut env, body)
 }
+
+// ── Rev F — Submodule inserter ──────────────────────────────────────────────
+
+fn submodule_string_arg(env: &mut JNIEnv, value: &JString, name: &str) -> Result<String, String> {
+    env.get_string(value).map(String::from).map_err(|err| {
+        crate::module_inserter::argument_error_json(&format!("argumen {name}: {err}"))
+    })
+}
+
+/// `TinkerNative.insertModuleUnsigned(apkPath, moduleId, moduleSoPath,
+/// moduleJsonPath): String` — sisipkan modul prebuilt ke APK, hasil unsigned
+/// ditandatangani ulang oleh Kotlin. Return JSON (sukses flat atau error
+/// `{"ok":false,"code","message","detail"?,"location"?}`).
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_insertModuleUnsigned(
+    mut env: JNIEnv,
+    _class: JClass,
+    apk_path: JString,
+    module_id: JString,
+    module_so_path: JString,
+    module_json_path: JString,
+) -> jstring {
+    let context = "insertModuleUnsigned";
+    let apk_path = match submodule_string_arg(&mut env, &apk_path, "apkPath") {
+        Ok(text) => text,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let module_id = match submodule_string_arg(&mut env, &module_id, "moduleId") {
+        Ok(text) => text,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let module_so_path = match submodule_string_arg(&mut env, &module_so_path, "moduleSoPath") {
+        Ok(text) => text,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let module_json_path = match submodule_string_arg(&mut env, &module_json_path, "moduleJsonPath") {
+        Ok(text) => text,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    guarded(&mut env, context, || {
+        crate::module_inserter::insert_module_unsigned_json(
+            &apk_path,
+            &module_id,
+            &module_so_path,
+            &module_json_path,
+        )
+    })
+}
