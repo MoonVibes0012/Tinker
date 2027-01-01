@@ -27,6 +27,23 @@ object TinkerNative {
      */
     external fun generateBlueprint(path: String, classesCsv: String): String
 
+    // ── Submodul Rust (rev F) — module inserter ─────────────────────────────
+
+    /**
+     * Sisipkan modul Rust prebuilt (`libtinker_<id>.so` + `module.json`) ke
+     * salinan APK di cache, tanpa menandatangani ulang. Return JSON flat:
+     * sukses {"ok":true,"unsigned_path","module","abi","input_bytes",
+     * "output_bytes","warnings":[...]}; gagal {"ok":false,"code","message",
+     * "detail"?,"location"?} dengan code not_apk / invalid_archive /
+     * abi_unsupported / module_missing / zip_write_failed / io_error / panic.
+     */
+    external fun insertModuleUnsigned(
+        apkPath: String,
+        moduleId: String,
+        moduleSoPath: String,
+        moduleJsonPath: String,
+    ): String
+
     // ── FastLog (rev C) — semua return String JSON ─────────────────────────
 
     /** Mulai sesi live proses sendiri (reset buffer, source=own). */
