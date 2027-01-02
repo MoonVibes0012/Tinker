@@ -1164,17 +1164,22 @@ Kotlin JVM `./gradlew testDebugUnitTest` — **307 tes**, 0 gagal (Rev G.1: 289;
 | `ModMenuChipLayoutTest` | 9 | keputusan StatusRow muat/tidak muat, label chip 1 baris, judul error |
 | `ModuleSignerTest` | 7 | (Rev G.2.1 +2) keystore tanpa OID PBES2/PBKDF2, load alias + private key via provider PKCS12 default |
 
-Rust: `cargo test` **143 tes** (Rev G.1: 127; +16) — lib 116 (termasuk `dex_patch` 11:
+Rust: `cargo test` **145 tes** (Rev G.1: 127; +18) — lib 118 (termasuk `dex_patch` 13:
 patch int/bool/String/long/float, skip abstract/native/try-catch/unsupported, multi-dex,
-remap id + checksum SHA-1/Adler32, helper class; `modbridge_injector` 29 termasuk Mode C:
+remap id + checksum SHA-1/Adler32, helper class, lebar opcode move 12x/22x/32x, akumulator
+field `class_data` static/instance; `modbridge_injector` 29 termasuk Mode C:
 patch dex + provider/helper + schema `dex_patch` + toggle stub/skip_reason, multi-dex,
 target terintegrasi ganti provider di tempat, error `rules_invalid`/`dex_patch_failed`/
 `dex_inject_failed`/`io_error`) + integrasi 2 + 13 + 12; `clippy --all-targets -D warnings`
 bersih. CI `build-apk` menambah langkah "Validasi Mode C — Dex Patch end-to-end": self-demo
 di APK Tinker asli (rule_1 dipatch → `dexdump -c` "Checksum verified" + bytecode memanggil
 `TinkerHookRuntime.getInt`; rule_2 `field_set` skip + warning; provider diganti di tempat;
-schema `mode:"dex_patch"`; minSdk tetap 26; apksigner/zipalign 16 KB/unzip -t). Artifact
-APK: `tinker-revG2_1-debug-apk`.
+schema `mode:"dex_patch"`; minSdk tetap 26; apksigner/zipalign 16 KB/unzip -t; nama dex
+dibaca dari JSON karena APK nyata menaruh kelas app di `classes4.dex` dan helper di
+`classes15.dex`; `unsigned-*.apk` dihapus dari folder artifact). `classes*.dex` dibaca
+dengan batas 128 MiB (bukan 16 MiB) karena `classes.dex` debug ~17 MB. Artifact APK:
+`tinker-revG2_1-debug-apk` (run 53292071642, `app-debug.apk` 14,282,478 B, sha256
+`bcefb3d0e28038670e50ce5158c83085355e6c6d42134520256dd3d912ff221e`).
 
 ### Limitasi jujur (rev G.1 / G.2.1)
 

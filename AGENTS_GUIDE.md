@@ -428,9 +428,16 @@ iterasi ini; daftar commit + hasil CI lihat `RENCANA/2027-01-02-rev-g2.1-dex-pat
   `TinkerHookRuntime;.getInt`; rule_2 field_set skip + warning; provider diganti di tempat;
   schema `dex_patch`; minSdk 26; apksigner/zipalign/unzip); artifact diganti nama
   `tinker-revG2_1-debug-apk`.
-- **Gate lokal**: `cargo test` 143 (116 lib + 2 + 13 + 12; naik dari 127), clippy
+- **Gate lokal**: `cargo test` 145 (118 lib + 2 + 13 + 12; naik dari 127), clippy
   `--all-targets -D warnings` bersih; `./gradlew --no-daemon testDebugUnitTest` 307
   (naik dari 289), 0 gagal.
+- **Fix APK nyata (setelah run 53290361020 merah)**: `dex_patch` — lebar opcode move
+  (`0x02/0x05/0x08` 22x = 2 unit, `0x03/0x06/0x09` 32x = 3 unit) + reset akumulator diff
+  field `class_data` di batas static→instance (`34cfc20`); injector `MAX_DEX_ENTRY`
+  128 MiB untuk `classes*.dex` (`0c664f9`); CI baca nama dex dari JSON + cetak JSON saat
+  CLI gagal (`28d2f4a`), hapus `unsigned-*.apk` dari artifact (`bd5d2df`). CI akhir
+  53292071642 5/5 hijau di `bd5d2df`; artifact `tinker-revG2_1-debug-apk` → `app-debug.apk`
+  14,282,478 B, sha256 `bcefb3d0e28038670e50ce5158c83085355e6c6d42134520256dd3d912ff221e`.
 - **Limitasi jujur**: Mode C tidak mendukung `field_set` (skip + warning di API 26–27;
   self-demo `TinkerLog.verboseEnabled` dilewati — tidak ada method boolean setara), method
   ber-try-catch/abstract/native dilewati, `double` tidak didukung, tidak ada LSPatch di
