@@ -121,6 +121,7 @@ object ModMenuChips {
     const val DEMO = "Demo"
     const val INJECTED_STUB = "Injected stub"
     const val LSPATCH_HOOK = "LSPatch hook"
+    const val DEX_PATCH = "Dex patch"
     const val HOOKS_ACTIVE = "Hooks aktif"
     const val HOOK_RULES = "Hook rules"
 
@@ -129,6 +130,9 @@ object ModMenuChips {
 
     /** Chip "N hook aktif" untuk kartu hasil Mode B. */
     fun hooksActiveChip(count: Int): String = "$count hook aktif"
+
+    /** Chip "N method dipatch" untuk kartu hasil Mode C (Dex Patch). */
+    fun methodsPatchedChip(count: Int): String = "$count method dipatch"
 }
 
 /** Judul kartu error untuk kode error injector (pola Rev E.1). */
@@ -139,6 +143,8 @@ fun injectErrorTitle(code: String): String = when (code) {
     "authority_conflict" -> "Authority Modbridge bentrok"
     "manifest_parse_error" -> "Manifest tidak bisa dibaca"
     "dex_inject_failed" -> "Gagal menyuntik dex"
+    "dex_patch_failed" -> "Gagal patch dex (Mode C)"
+    "dex_checksum_recompute_failed" -> "Checksum dex gagal dihitung ulang"
     "rules_invalid" -> "Rules hook tidak valid"
     "module_missing" -> "Modul hook tidak ada"
     "lspatch_assets_missing" -> "Aset LSPatch tidak ada"

@@ -70,6 +70,21 @@ object TinkerNative {
         providerDexPath: String,
     ): String
 
+    /**
+     * Mode C — Dex Patch (Android 8–8.1, API 26–27). Patch bytecode
+     * `method_return` di `classes*.dex` target agar membaca toggle lewat
+     * helper `TinkerHookRuntime` (ada di dex provider); field_set di-skip.
+     * Return JSON: sukses {"ok":true,"mode":"dex_patch","unsigned_path",
+     * "rules_total":N,"rules_patched":M,"rules_skipped":K,
+     * "skipped_reasons":[...],"warnings":[...],...}; gagal {"ok":false,...}.
+     */
+    external fun injectDexPatch(
+        apkPath: String,
+        label: String,
+        rulesJsonPath: String,
+        providerDexPath: String,
+    ): String
+
     // ── FastLog (rev C) — semua return String JSON ─────────────────────────
 
     /** Mulai sesi live proses sendiri (reset buffer, source=own). */

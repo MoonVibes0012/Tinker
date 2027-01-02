@@ -38,6 +38,8 @@ import kotlinx.coroutines.withContext
  * - mulai/stop overlay lewat [ModOverlayController];
  * - Rev G.1 "Suntik SDK (paksa)": Mode A Stub Provider / Mode B LSPatch Hook
  *   (editor rules per-target + preset Self-demo + gate API 28+).
+ * - Rev G.2: Mode C Dex Patch (Android 8–8.1, API 26–27; eksperimental 28+) —
+ *   editor rules yang sama, field_set di-skip + warning.
  *
  * Semua dependensi Android diinjeksi lewat konstruktor supaya bisa diuji JVM.
  */
@@ -518,10 +520,11 @@ class ModMenuViewModel(
 
     /**
      * Pilih mode di dialog: STUB langsung jalan (Mode A); LSPATCH membuka
-     * editor rules (Mode B) — ditolak bila API < 28.
+     * editor rules (Mode B) — ditolak bila API < 28; DEX_PATCH membuka editor
+     * rules (Mode C) — ditolak bila API < 26, boleh di 28+ (eksperimental).
      *
      * Mode A ditolak untuk Tinker sendiri (self-demo): Tinker sudah punya
-     * provider Modbridge asli — hanya Mode B yang bisa menggantinya.
+     * provider Modbridge asli — Mode B / Mode C mengganti provider di tempat.
      */
     fun chooseInjectMode(mode: InjectMode) {
         val state = _uiState.value
@@ -531,7 +534,7 @@ class ModMenuViewModel(
             InjectMode.STUB -> {
                 if (!state.stubModeAvailable) {
                     _uiState.update { it.copy(modeNotice = state.stubModeGateText) }
-                    TinkerLog.w("ModMenu", "Mode A ditolak: Tinker sendiri (self-demo pakai Mode B LSPatch)")
+                    TinkerLog.w("ModMenu", "Mode A ditolak: Tinker sendiri (self-demo pakai Mode B LSPatch / Mode C Dex Patch)")
                     return
                 }
                 launchInject(InjectMode.STUB, target)
@@ -543,7 +546,17 @@ class ModMenuViewModel(
                     return
                 }
                 _uiState.update {
-                    it.copy(inject = InjectUiState.EditRules, ruleNotice = null, notice = null, modeNotice = null)
+                    it.copy(inject = InjectUiState.EditRules(InjectMode.LSPATCH), ruleNotice = null, notice = null, modeNotice = null)
+                }
+            }
+            InjectMode.DEX_PATCH -> {
+                if (!state.dexPatchSupported) {
+                    _uiState.update { it.copy(notice = state.dexPatchGateText, modeNotice = state.dexPatchGateText) }
+                    TinkerLog.w("ModMenu", "Dex Patch ditolak: API ${state.sdkInt} < 26")
+                    return
+                }
+                _uiState.update {
+                    it.copy(inject = InjectUiState.EditRules(InjectMode.DEX_PATCH), ruleNotice = null, notice = null, modeNotice = null)
                 }
             }
         }
@@ -614,41 +627,64 @@ class ModMenuViewModel(
         persistHookRules(target.packageName, emptyList())
     }
 
-    /** Tombol "Suntik dengan N rule" di editor Mode B. */
-    fun startLspatchInject() {
+    /**
+     * Tombol "Suntik dengan N rule" di editor rules — dipakai Mode B
+     * (LSPATCH) dan Mode C (DEX_PATCH); gate API dicek ulang sesuai mode.
+     */
+    fun startRulesInject() {
         val state = _uiState.value
-        if (state.inject !is InjectUiState.EditRules) return
+        val editor = state.inject as? InjectUiState.EditRules ?: return
         val target = state.target ?: return
-        if (!state.lspatchSupported) {
-            _uiState.update { it.copy(notice = state.lspatchGateText) }
-            return
+        when (editor.mode) {
+            InjectMode.LSPATCH -> if (!state.lspatchSupported) {
+                _uiState.update { it.copy(notice = state.lspatchGateText) }
+                return
+            }
+            InjectMode.DEX_PATCH -> if (!state.dexPatchSupported) {
+                _uiState.update { it.copy(notice = state.dexPatchGateText) }
+                return
+            }
+            InjectMode.STUB -> return
         }
         if (state.hookRules.isEmpty()) {
             _uiState.update { it.copy(ruleNotice = "Minimal 1 rule hook — tambah rule atau pakai preset Self-demo.") }
             return
         }
-        launchInject(InjectMode.LSPATCH, target)
+        launchInject(editor.mode, target)
     }
+
+    /** Alias historis Rev G.1 untuk [startRulesInject] (nama lama dipakai tes lama). */
+    fun startLspatchInject() = startRulesInject()
 
     /** Coba lagi dari kartu error dengan mode yang sama. */
     fun retryInject() {
         val failed = _uiState.value.inject as? InjectUiState.Failed ?: return
         val target = _uiState.value.target ?: return
-        if (failed.mode == InjectMode.LSPATCH) {
-            if (!_uiState.value.lspatchSupported) return
-            if (_uiState.value.hookRules.isEmpty()) {
-                _uiState.update { it.copy(inject = InjectUiState.EditRules, ruleNotice = "Minimal 1 rule hook — tambah rule atau pakai preset Self-demo.") }
-                return
+        when (failed.mode) {
+            InjectMode.LSPATCH -> {
+                if (!_uiState.value.lspatchSupported) return
+                if (_uiState.value.hookRules.isEmpty()) {
+                    _uiState.update { it.copy(inject = InjectUiState.EditRules(InjectMode.LSPATCH), ruleNotice = "Minimal 1 rule hook — tambah rule atau pakai preset Self-demo.") }
+                    return
+                }
             }
+            InjectMode.DEX_PATCH -> {
+                if (!_uiState.value.dexPatchSupported) return
+                if (_uiState.value.hookRules.isEmpty()) {
+                    _uiState.update { it.copy(inject = InjectUiState.EditRules(InjectMode.DEX_PATCH), ruleNotice = "Minimal 1 rule hook — tambah rule atau pakai preset Self-demo.") }
+                    return
+                }
+            }
+            InjectMode.STUB -> Unit
         }
         launchInject(failed.mode, target)
     }
 
-    /** Dari kartu error Mode B → kembali ke editor rules. */
+    /** Dari kartu error Mode B / Mode C → kembali ke editor rules. */
     fun backToRulesEditor() {
         val failed = _uiState.value.inject as? InjectUiState.Failed ?: return
-        if (failed.mode != InjectMode.LSPATCH) return
-        _uiState.update { it.copy(inject = InjectUiState.EditRules, ruleNotice = null) }
+        if (failed.mode != InjectMode.LSPATCH && failed.mode != InjectMode.DEX_PATCH) return
+        _uiState.update { it.copy(inject = InjectUiState.EditRules(failed.mode), ruleNotice = null) }
     }
 
     private fun persistHookRules(packageName: String, rules: List<HookRule>) {
@@ -690,7 +726,7 @@ class ModMenuViewModel(
             }
             return
         }
-        val rules = if (mode == InjectMode.LSPATCH) state.hookRules else emptyList()
+        val rules = if (mode == InjectMode.STUB) emptyList() else state.hookRules
         _uiState.update { it.copy(inject = InjectUiState.Running(mode), notice = null, ruleNotice = null) }
         TinkerLog.i("ModMenu", "suntik SDK mulai · ${target.packageName} · mode=${mode.wire} · rules=${rules.size}")
         viewModelScope.launch {
@@ -699,6 +735,7 @@ class ModMenuViewModel(
                     when (mode) {
                         InjectMode.STUB -> inj.injectStub(sourcePath, target.label)
                         InjectMode.LSPATCH -> inj.injectLspatch(sourcePath, target.label, rules)
+                        InjectMode.DEX_PATCH -> inj.injectDexPatch(sourcePath, target.label, rules)
                     }
                 }.getOrElse { t ->
                     InjectOutcome.Failure("panic", "Injeksi gagal: ${t.message ?: t.javaClass.simpleName}", t.javaClass.name, InjectOutcome.STAGE_INJECT)

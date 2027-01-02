@@ -79,12 +79,15 @@ data class ModbridgeSchema(
     val injected: Boolean = false,
     /** Rev G.1: semua toggle hanya stub — nilai tersimpan tapi tidak mengubah perilaku app. */
     val stubs: Boolean = false,
-    /** Rev G.1: jumlah hook aktif (Mode B LSPatch); null untuk schema SDK biasa. */
+    /** Rev G.1: jumlah hook aktif (Mode B LSPatch / Mode C Dex Patch); null untuk schema SDK biasa. */
     val hooksActive: Int? = null,
+    /** Rev G.2: mode injector yang menanam schema ini (`"dex_patch"` untuk Mode C); null untuk SDK/Mode A/B. */
+    val mode: String? = null,
 ) {
     /** Chip status yang jujur untuk schema hasil suntikan (null = schema SDK biasa). */
     fun injectedStatusLabel(): String? = when {
         !injected -> null
+        mode == MODE_DEX_PATCH -> "Dex patch — ${hooksActive ?: 0} method aktif"
         stubs -> "Injected stub — ${toggles.size} toggle (stub)"
         hooksActive != null -> "LSPatch hook — $hooksActive hook aktif"
         else -> "Injected — ${toggles.size} toggle"
@@ -117,6 +120,7 @@ data class ModbridgeSchema(
     companion object {
         const val VERSION = 1
         const val MAX_TOGGLES = 64
+        const val MODE_DEX_PATCH = "dex_patch"
         val ID_REGEX = Regex("^[a-z][a-z0-9_]{0,39}$")
     }
 }
@@ -212,6 +216,7 @@ object ModbridgeJson {
         val injected = root.optBoolean("injected", false)
         val stubs = root.optBoolean("stubs", false)
         val hooksActive = (root.opt("hooks_active") as? Number)?.toInt()?.takeIf { it >= 0 }
+        val mode = (root.opt("mode") as? String)?.trim()?.takeIf { it.isNotEmpty() }
         return Result.Success(
             ModbridgeSchema(
                 version = ModbridgeSchema.VERSION,
@@ -220,6 +225,7 @@ object ModbridgeJson {
                 injected = injected,
                 stubs = stubs,
                 hooksActive = hooksActive,
+                mode = mode,
             ),
         )
     }
@@ -293,6 +299,7 @@ object ModbridgeJson {
         if (schema.injected) root.put("injected", true)
         if (schema.stubs) root.put("stubs", true)
         schema.hooksActive?.let { root.put("hooks_active", it) }
+        schema.mode?.let { root.put("mode", it) }
         val arr = org.json.JSONArray()
         for (t in schema.toggles) {
             val o = org.json.JSONObject()

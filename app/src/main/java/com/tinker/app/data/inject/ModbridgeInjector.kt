@@ -63,6 +63,18 @@ data class InjectSummary(
     val dexEntry: String,
     /** Nama modul hook (Mode B) atau null. */
     val module: String?,
+    /** Rev G.2 (Mode C): total rule yang dikirim ke dex patcher. */
+    val rulesTotal: Int = 0,
+    /** Rev G.2 (Mode C): rule method_return yang berhasil dipatch ke bytecode. */
+    val rulesPatched: Int = 0,
+    /** Rev G.2 (Mode C): rule yang di-skip (mis. field_set di API 26–27). */
+    val rulesSkipped: Int = 0,
+    /** Rev G.2 (Mode C): alasan skip per rule (`rule_2: field_set_unsupported`). */
+    val skippedReasons: List<String> = emptyList(),
+    /** Rev G.2 (Mode C): jumlah method yang bytecode-nya ditulis ulang. */
+    val patchedMethods: Int = 0,
+    /** Rev G.2 (Mode C): entri dex yang berubah (mis. `["classes.dex"]`). */
+    val dexPatched: List<String> = emptyList(),
 )
 
 sealed interface InjectOutcome {
@@ -102,6 +114,12 @@ class ModbridgeInjector(
         lspatchDir: String,
         providerDexPath: String,
     ) -> String = { apk, module, rules, dir, dex -> TinkerNative.injectLspatch(apk, module, rules, dir, dex) },
+    private val injectDexPatchFn: (
+        apkPath: String,
+        label: String,
+        rulesJsonPath: String,
+        providerDexPath: String,
+    ) -> String = { apk, label, rules, dex -> TinkerNative.injectDexPatch(apk, label, rules, dex) },
     private val signFn: (unsignedPath: String, keystoreBytes: ByteArray) -> SignResult =
         { path, keystore -> ModuleSigner.sign(path, keystore) },
 ) {
@@ -149,6 +167,9 @@ class ModbridgeInjector(
             }
             is InjectBridgeResult.LspatchSuccess -> InjectOutcome.Failure(
                 "invalid_json", "Native mengembalikan mode LSPatch untuk permintaan stub.", null, InjectOutcome.STAGE_INJECT,
+            )
+            is InjectBridgeResult.DexPatchSuccess -> InjectOutcome.Failure(
+                "invalid_json", "Native mengembalikan mode dex_patch untuk permintaan stub.", null, InjectOutcome.STAGE_INJECT,
             )
         }
     }
@@ -213,6 +234,88 @@ class ModbridgeInjector(
             }
             is InjectBridgeResult.StubSuccess -> InjectOutcome.Failure(
                 "invalid_json", "Native mengembalikan mode stub untuk permintaan LSPatch.", null, InjectOutcome.STAGE_INJECT,
+            )
+            is InjectBridgeResult.DexPatchSuccess -> InjectOutcome.Failure(
+                "invalid_json", "Native mengembalikan mode dex_patch untuk permintaan LSPatch.", null, InjectOutcome.STAGE_INJECT,
+            )
+        }
+    }
+
+    /**
+     * Rev G.2 — Mode C "Dex Patch" (Android 8–8.1, API 26–27): patch bytecode
+     * `method_return` di `classes*.dex` target agar membaca toggle lewat
+     * `TinkerHookRuntime` (helper di dex provider, disuntik sebagai
+     * `classes(N+1).dex`). `field_set` di-skip + warning (butuh API 28+ /
+     * SDK manual). Schema Modbridge (mode `dex_patch`, toggle skip bertanda
+     * `stub:true`) dibuat injector Rust lalu ditanam di meta-data manifest.
+     */
+    fun injectDexPatch(apkPath: String, label: String, rules: List<HookRule>): InjectOutcome {
+        if (rules.isEmpty()) {
+            return InjectOutcome.Failure("rules_invalid", "Mode C butuh minimal 1 rule hook (atau pakai preset Self-demo).", null, InjectOutcome.STAGE_PREPARE)
+        }
+        if (rules.size > HookRules.MAX_RULES) {
+            return InjectOutcome.Failure("rules_invalid", "Terlalu banyak rule (maks ${HookRules.MAX_RULES}).", null, InjectOutcome.STAGE_PREPARE)
+        }
+        val providerDex = prepareProviderDex() ?: return missingAsset(PROVIDER_DEX_ASSET)
+        val schema = HookRules.schema("$label (Dex Patch)", rules)
+        val rulesJson = HookRules.encodeRulesJson(rules, schema)
+        val rulesFile = File(env.workDir, "rules-dexpatch.json")
+        try {
+            rulesFile.writeText(rulesJson)
+        } catch (t: Throwable) {
+            return InjectOutcome.Failure("io_error", "rules-dexpatch.json tidak bisa ditulis ke cache.", t.message, InjectOutcome.STAGE_PREPARE)
+        }
+        val keystore = env.readAsset(ModuleSigner.KEYSTORE_ASSET) ?: return missingKeystore()
+        val staged = stageInput(apkPath) ?: return inputUnreadable(apkPath)
+
+        val raw = try {
+            injectDexPatchFn(staged.absolutePath, label, rulesFile.absolutePath, providerDex.absolutePath)
+        } catch (t: Throwable) {
+            return InjectOutcome.Failure("panic", "Injeksi gagal: ${t.message ?: t.javaClass.simpleName}", t.javaClass.name, InjectOutcome.STAGE_INJECT)
+        } finally {
+            runCatching { staged.delete() }
+        }
+        return when (val parsed = ModbridgeInjectBridge.parse(raw)) {
+            is InjectBridgeResult.Error -> InjectOutcome.Failure(parsed.code, parsed.message, parsed.detail, InjectOutcome.STAGE_INJECT)
+            is InjectBridgeResult.DexPatchSuccess -> {
+                val signed = when (val outcome = signAndCleanup(parsed.unsignedPath, keystore)) {
+                    is SignOutcome.Failure -> return outcome.failure
+                    is SignOutcome.Success -> outcome.signed
+                }
+                InjectOutcome.Success(
+                    InjectSummary(
+                        mode = InjectMode.DEX_PATCH,
+                        signedPath = signed.signedPath,
+                        packageName = parsed.packageName,
+                        authority = parsed.authority,
+                        label = label,
+                        toggles = parsed.toggles,
+                        rulesApplied = parsed.rulesPatched,
+                        hooksActive = parsed.rulesPatched,
+                        providerReal = true,
+                        androidMin = 26,
+                        inputBytes = parsed.inputBytes,
+                        outputBytes = signed.signedBytes,
+                        verifiedV1 = signed.verifiedV1,
+                        verifiedV2 = signed.verifiedV2,
+                        warnings = parsed.warnings,
+                        schemaJson = parsed.schemaJson,
+                        dexEntry = parsed.dexEntry,
+                        module = null,
+                        rulesTotal = parsed.rulesTotal,
+                        rulesPatched = parsed.rulesPatched,
+                        rulesSkipped = parsed.rulesSkipped,
+                        skippedReasons = parsed.skippedReasons,
+                        patchedMethods = parsed.patchedMethods,
+                        dexPatched = parsed.dexPatched,
+                    ),
+                )
+            }
+            is InjectBridgeResult.StubSuccess -> InjectOutcome.Failure(
+                "invalid_json", "Native mengembalikan mode stub untuk permintaan Dex Patch.", null, InjectOutcome.STAGE_INJECT,
+            )
+            is InjectBridgeResult.LspatchSuccess -> InjectOutcome.Failure(
+                "invalid_json", "Native mengembalikan mode LSPatch untuk permintaan Dex Patch.", null, InjectOutcome.STAGE_INJECT,
             )
         }
     }

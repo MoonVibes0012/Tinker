@@ -54,9 +54,10 @@ import com.tinker.app.data.submodule.ModuleSigner
 import java.util.Locale
 
 /**
- * UI alur "Suntik SDK (paksa)" (Rev G.1):
- * dialog pilih mode → editor rules Mode B → kartu Running / InjectedReady /
- * Failed. Semua logika ada di [ModMenuViewModel]; file ini hanya render.
+ * UI alur "Suntik SDK (paksa)" (Rev G.1 / G.2):
+ * dialog 3 mode (A Stub / B LSPatch / C Dex Patch) → editor rules (Mode B/C) →
+ * kartu Running / InjectedReady / Failed. Semua logika ada di
+ * [ModMenuViewModel]; file ini hanya render.
  */
 
 // ── Dialog pilih mode ────────────────────────────────────────────────────────
@@ -70,6 +71,9 @@ fun InjectModeDialog(
     stubAvailable: Boolean = true,
     stubGateText: String = "",
     modeNotice: String? = null,
+    dexPatchSupported: Boolean = true,
+    dexPatchExperimental: Boolean = false,
+    dexPatchGateText: String = "",
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -109,6 +113,26 @@ fun InjectModeDialog(
                     Spacer(Modifier.height(Spacing.xxs))
                     Text(
                         text = gateText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Spacer(Modifier.height(Spacing.xs))
+                InjectModeOption(
+                    title = if (dexPatchExperimental) "Dex Patch (eksperimental)" else "Dex Patch (Android 8–8.1)",
+                    subtitle = if (dexPatchSupported) {
+                        "Patch bytecode method target agar membaca nilai toggle dari Modbridge provider secara real-time. Tanpa LSPatch. Hanya method_return yang didukung; field_set butuh API 28+ (LSPatch) atau SDK manual."
+                    } else {
+                        dexPatchGateText
+                    },
+                    badge = "Mode C",
+                    enabled = dexPatchSupported,
+                    onClick = { onChoose(InjectMode.DEX_PATCH) },
+                )
+                if (!dexPatchSupported) {
+                    Spacer(Modifier.height(Spacing.xxs))
+                    Text(
+                        text = dexPatchGateText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -166,7 +190,7 @@ private fun InjectModeOption(
     }
 }
 
-// ── Editor rules Mode B ──────────────────────────────────────────────────────
+// ── Editor rules Mode B / Mode C ─────────────────────────────────────────────
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -184,11 +208,13 @@ fun RulesEditorCard(
     var member by remember { mutableStateOf("") }
     var valueType by remember { mutableStateOf(HookValueType.INT) }
     var valueRaw by remember { mutableStateOf("") }
+    val editorMode = state.rulesEditorMode ?: InjectMode.LSPATCH
+    val isDexPatch = editorMode == InjectMode.DEX_PATCH
 
     TCard(modifier = Modifier.fillMaxWidth(), borderColor = MaterialTheme.colorScheme.secondary) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "LSPATCH HOOK — RULES",
+                text = if (isDexPatch) "DEX PATCH — RULES" else "LSPATCH HOOK — RULES",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.weight(1f),
@@ -198,7 +224,11 @@ fun RulesEditorCard(
         }
         Spacer(Modifier.height(Spacing.xs))
         Text(
-            text = "Modul TinkerHookModule berjalan di proses target. Tiap rule = 1 toggle di Modbridge provider hasil suntikan; nilai toggle dibaca ulang tiap method dipanggil (real-time). Method/field yang mau di-hook kamu tentukan sendiri — bukan auto-detect.",
+            text = if (isDexPatch) {
+                "Bytecode method_return di classes*.dex target ditulis ulang agar memanggil TinkerHookRuntime.get<Type>(\"rule_N\", default) — membaca SharedPreferences tinker_hook_config tiap invocation (real-time), tanpa LSPatch. field_set tidak didukung di Mode C (API 26–27) → dilewati dengan warning."
+            } else {
+                "Modul TinkerHookModule berjalan di proses target. Tiap rule = 1 toggle di Modbridge provider hasil suntikan; nilai toggle dibaca ulang tiap method dipanggil (real-time). Method/field yang mau di-hook kamu tentukan sendiri — bukan auto-detect."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -220,10 +250,20 @@ fun RulesEditorCard(
 
         Spacer(Modifier.height(Spacing.xs))
         Text(
-            text = state.rulePreview,
+            text = if (isDexPatch) state.dexPatchPreview else state.rulePreview,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
         )
+        if (isDexPatch) {
+            state.dexPatchFieldSetWarning?.let { warn ->
+                Spacer(Modifier.height(Spacing.xs))
+                Text(
+                    text = "⚠ $warn",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+        }
         Spacer(Modifier.height(Spacing.xs))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -392,14 +432,22 @@ fun InjectRunningCard(mode: InjectMode) {
             )
             Spacer(Modifier.width(Spacing.xs))
             Text(
-                text = if (mode == InjectMode.STUB) "Menyuntik Stub Provider…" else "Menyuntik LSPatch Hook…",
+                text = when (mode) {
+                    InjectMode.STUB -> "Menyuntik Stub Provider…"
+                    InjectMode.LSPATCH -> "Menyuntik LSPatch Hook…"
+                    InjectMode.DEX_PATCH -> "Menyuntik Dex Patch…"
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
         Spacer(Modifier.height(Spacing.xs))
         Text(
-            text = "APK di-parse, dex disuntik, manifest diedit, lalu di-re-sign dengan kunci Tinker (p12). Jangan tutup layar.",
+            text = if (mode == InjectMode.DEX_PATCH) {
+                "Bytecode method dipatch, dex provider + helper disuntik, checksum dex dihitung ulang, manifest diedit, lalu di-re-sign dengan kunci Tinker (p12). Jangan tutup layar."
+            } else {
+                "APK di-parse, dex disuntik, manifest diedit, lalu di-re-sign dengan kunci Tinker (p12). Jangan tutup layar."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -418,6 +466,7 @@ fun InjectReadyCard(
 ) {
     val s = ready.summary
     val isStub = ready.mode == InjectMode.STUB
+    val isDexPatch = ready.mode == InjectMode.DEX_PATCH
     TCard(modifier = Modifier.fillMaxWidth(), borderColor = MaterialTheme.colorScheme.secondary) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -427,11 +476,41 @@ fun InjectReadyCard(
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(Spacing.xs))
-            TChip(text = if (isStub) ModMenuChips.INJECTED_STUB else ModMenuChips.LSPATCH_HOOK, selected = true)
+            TChip(
+                text = when (ready.mode) {
+                    InjectMode.STUB -> ModMenuChips.INJECTED_STUB
+                    InjectMode.LSPATCH -> ModMenuChips.LSPATCH_HOOK
+                    InjectMode.DEX_PATCH -> ModMenuChips.DEX_PATCH
+                },
+                selected = true,
+            )
         }
         Spacer(Modifier.height(Spacing.xs))
 
-        if (isStub) {
+        if (isDexPatch) {
+            Text(
+                text = "${s.patchedMethods} method dipatch — ${s.rulesPatched} dari ${s.rulesTotal} rule aktif" +
+                    if (s.rulesSkipped > 0) " (${s.rulesSkipped} dilewati)" else "",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(Spacing.xs))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xxs),
+            ) {
+                TChip(text = ModMenuChips.methodsPatchedChip(s.patchedMethods), selected = true)
+                TChip(text = "${s.rulesPatched} rule aktif", selected = false)
+                TChip(text = "provider nyata", selected = false)
+                TChip(text = "Android 26+", selected = false)
+            }
+            Spacer(Modifier.height(Spacing.xs))
+            Text(
+                text = "Bytecode method_return di dex target memanggil TinkerHookRuntime.get<Type>(\"rule_N\", default) yang membaca SharedPreferences tinker_hook_config tiap invocation → perubahan toggle di overlay langsung berefek (real-time). field_set tidak didukung di Mode C (API 26–27) dan dilewati.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (isStub) {
             Text(
                 text = "Stub terpasang — toggle tidak mengubah perilaku app (mode stub).",
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
@@ -470,13 +549,17 @@ fun InjectReadyCard(
         Spacer(Modifier.height(Spacing.sm))
         InfoLine("Paket", s.packageName)
         InfoLine("Authority", s.authority)
-        InfoLine("Dex", s.dexEntry)
+        InfoLine(
+            "Dex",
+            if (isDexPatch) "${s.dexPatched.joinToString(", ").ifEmpty { "?" }} + ${s.dexEntry}" else s.dexEntry,
+        )
+        if (isDexPatch) {
+            InfoLine("Rules", "${s.rulesPatched} dipatch · ${s.rulesSkipped} dilewati")
+            if (s.skippedReasons.isNotEmpty()) InfoLine("Skip", s.skippedReasons.joinToString("; "))
+        }
         s.module?.let { InfoLine("Modul", it) }
         InfoLine("Ukuran", "${formatBytes(s.inputBytes)} → ${formatBytes(s.outputBytes)}")
-        InfoLine(
-            "Tanda tangan",
-            "v1 ${if (s.verifiedV1) "✓" else "✗"} · v2 ${if (s.verifiedV2) "✓" else "✗"} · ${ModuleSigner.SIGNING_KEY_LABEL}",
-        )
+        InfoLine("Tanda tangan", signatureLabel(s.verifiedV1, s.verifiedV2, ModuleSigner.SIGNING_KEY_LABEL))
         if (s.warnings.isNotEmpty()) {
             Spacer(Modifier.height(Spacing.xs))
             s.warnings.forEach { w ->
@@ -507,6 +590,23 @@ fun InjectReadyCard(
         TextButton(onClick = onClose) {
             Text("Tutup", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+/**
+ * Label tanda tangan yang jujur dari hasil verifikasi apksig — hanya skema
+ * yang benar-benar terverifikasi yang diklaim (tidak pernah mengklaim v2/v3
+ * yang tidak dicek).
+ */
+internal fun signatureLabel(verifiedV1: Boolean, verifiedV2: Boolean, keyLabel: String): String {
+    val schemes = buildList {
+        if (verifiedV1) add("v1")
+        if (verifiedV2) add("v2")
+    }
+    return if (schemes.isEmpty()) {
+        "signed ✗ (tidak terverifikasi) · $keyLabel"
+    } else {
+        "signed ✓ (${schemes.joinToString("+")}) · $keyLabel"
     }
 }
 

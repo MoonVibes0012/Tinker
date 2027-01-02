@@ -1,27 +1,31 @@
 package com.tinker.app.feature.modmenu
 
 import com.tinker.app.data.inject.HookRule
+import com.tinker.app.data.inject.HookRuleKind
 import com.tinker.app.data.inject.InjectMode
 import com.tinker.app.data.inject.InjectSummary
 import com.tinker.app.modbridge.ModValue
 import com.tinker.app.modbridge.ModbridgeSchema
 
 /**
- * State alur "Suntik SDK (paksa)" (Rev G.1) — machine kecil di dalam
+ * State alur "Suntik SDK (paksa)" (Rev G.1 / G.2) — machine kecil di dalam
  * [ModMenuUiState.inject]:
  *
  * `Closed → ChooseMode → (STUB) Running → InjectedReady | Failed`
- * `ChooseMode → EditRules → Running → InjectedReady | Failed`
+ * `ChooseMode → EditRules(mode) → Running → InjectedReady | Failed`
+ *
+ * [EditRules] membawa mode yang dipilih: LSPATCH (Mode B, API 28+) atau
+ * DEX_PATCH (Mode C, API 26–27 + eksperimental di 28+).
  */
 sealed interface InjectUiState {
     /** Tidak ada alur injeksi aktif. */
     data object Closed : InjectUiState
 
-    /** Dialog pilih mode: Stub Provider (cepat) / LSPatch Hook (Android 9+). */
+    /** Dialog pilih mode: Stub Provider (cepat) / LSPatch Hook (Android 9+) / Dex Patch (Android 8–8.1). */
     data object ChooseMode : InjectUiState
 
-    /** Editor rules Mode B (in-page) sebelum injeksi. */
-    data object EditRules : InjectUiState
+    /** Editor rules (in-page) sebelum injeksi — Mode B (LSPATCH) atau Mode C (DEX_PATCH). */
+    data class EditRules(val mode: InjectMode = InjectMode.LSPATCH) : InjectUiState
 
     /** Injeksi + re-sign berjalan di background. */
     data class Running(val mode: InjectMode) : InjectUiState
@@ -122,6 +126,33 @@ data class ModMenuUiState(
     val lspatchSupported: Boolean
         get() = sdkInt >= LSPATCH_MIN_SDK
 
+    /** Rev G.2: Mode C Dex Patch butuh API 26+ (Android 8+). */
+    val dexPatchSupported: Boolean
+        get() = sdkInt >= DEX_PATCH_MIN_SDK
+
+    /** Rev G.2: di API 28+ Mode C tetap boleh, ditandai eksperimental (Mode B lebih lengkap). */
+    val dexPatchExperimental: Boolean
+        get() = sdkInt >= LSPATCH_MIN_SDK
+
+    val dexPatchGateText: String
+        get() = dexPatchGateText(sdkInt)
+
+    /** Mode yang sedang diedit di [InjectUiState.EditRules] (null bila bukan di editor). */
+    val rulesEditorMode: InjectMode?
+        get() = (inject as? InjectUiState.EditRules)?.mode
+
+    /** Rev G.2: jumlah rule field_set yang akan dilewati di Mode C. */
+    val dexPatchFieldSetCount: Int
+        get() = hookRules.count { it.kind == HookRuleKind.FIELD_SET }
+
+    /** Rev G.2: warning field_set untuk Mode C (null bila tidak ada field_set). */
+    val dexPatchFieldSetWarning: String?
+        get() = dexPatchFieldSetWarning(hookRules)
+
+    /** Rev G.2: preview editor rules untuk Mode C (method_return dipatch, field_set dilewati). */
+    val dexPatchPreview: String
+        get() = dexPatchPreview(hookRules)
+
     /** Target terpilih adalah Tinker sendiri (self-demo: Mode B mengganti provider + schema). */
     val isSelfTarget: Boolean
         get() = phase is ModMenuPhase.Picked && selfPackage.isNotEmpty() && target?.packageName == selfPackage
@@ -155,19 +186,46 @@ data class ModMenuUiState(
     val lspatchGateText: String
         get() = lspatchGateText(sdkInt)
 
+    /** Apakah editor rules perlu tampilkan warning field_set (hanya Mode C). */
+    val showDexPatchFieldSetWarning: Boolean
+        get() = rulesEditorMode == InjectMode.DEX_PATCH && dexPatchFieldSetWarning != null
+
     /** Preview editor rules: "N rule didefinisikan → N toggle akan aktif …". */
     val rulePreview: String
         get() = rulePreview(hookRules.size)
 
     companion object {
         const val LSPATCH_MIN_SDK = 28
+        /** Rev G.2: Dex Patch (Mode C) jalan di Android 8+ (API 26+). */
+        const val DEX_PATCH_MIN_SDK = 26
         const val STUB_SELF_GATE_TEXT =
-            "Tidak tersedia untuk Tinker sendiri — provider Modbridge asli sudah ada; pakai Mode B (LSPatch)."
+            "Tidak tersedia untuk Tinker sendiri — provider Modbridge asli sudah ada; pakai Mode B (LSPatch, API 28+) atau Mode C (Dex Patch, API 26–27)."
         const val NOTIF_DENIED_NOTICE = "Notifikasi ditolak — gunakan edge handle untuk restore setelah Hide"
 
         fun lspatchGateText(sdkInt: Int): String = "LSPatch butuh Android 9+ (API 28) — perangkat ini API $sdkInt"
 
+        fun dexPatchGateText(sdkInt: Int): String = "Dex Patch butuh Android 8+ (API 26) — perangkat ini API $sdkInt"
+
         fun rulePreview(count: Int): String =
             "$count rule didefinisikan → $count toggle akan aktif di Modbridge provider hasil suntikan"
+
+        /**
+         * Rev G.2: warning field_set Mode C — `field_set` butuh LSPatch (API 28+)
+         * atau SDK manual; di API 26–27 rule tsb dilewati (method_return tetap dipatch).
+         */
+        fun dexPatchFieldSetWarning(rules: List<HookRule>): String? {
+            val n = rules.count { it.kind == HookRuleKind.FIELD_SET }
+            if (n == 0) return null
+            return "$n field_set rule tidak didukung di Mode C (API 26–27) — akan dilewati; gunakan SDK manual atau LSPatch (API 28+) untuk field_set"
+        }
+
+        /** Rev G.2: preview editor Mode C. */
+        fun dexPatchPreview(rules: List<HookRule>): String {
+            val total = rules.size
+            val methodReturn = rules.count { it.kind == HookRuleKind.METHOD_RETURN }
+            val fieldSet = total - methodReturn
+            val base = "$total rule didefinisikan → $methodReturn method_return akan dipatch di dex"
+            return if (fieldSet > 0) "$base · $fieldSet field_set dilewati (butuh API 28+/SDK manual)" else base
+        }
     }
 }

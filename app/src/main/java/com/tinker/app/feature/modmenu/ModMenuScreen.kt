@@ -304,10 +304,13 @@ fun ModMenuScreen(
                             stubAvailable = state.stubModeAvailable,
                             stubGateText = state.stubModeGateText,
                             modeNotice = state.modeNotice,
+                            dexPatchSupported = state.dexPatchSupported,
+                            dexPatchExperimental = state.dexPatchExperimental,
+                            dexPatchGateText = state.dexPatchGateText,
                         )
                     }
 
-                    InjectUiState.EditRules -> {
+                    is InjectUiState.EditRules -> {
                         Spacer(Modifier.height(Spacing.md))
                         RulesEditorCard(
                             state = state,
@@ -315,7 +318,7 @@ fun ModMenuScreen(
                             onRemoveRule = viewModel::removeHookRule,
                             onApplyPreset = viewModel::applySelfDemoPreset,
                             onClear = viewModel::clearHookRules,
-                            onStart = viewModel::startLspatchInject,
+                            onStart = viewModel::startRulesInject,
                             onBack = viewModel::backToModeChoice,
                         )
                     }
@@ -348,7 +351,7 @@ fun ModMenuScreen(
                         InjectErrorCard(
                             failed = inj,
                             onRetry = viewModel::retryInject,
-                            onBackToRules = if (inj.mode == InjectMode.LSPATCH) viewModel::backToRulesEditor else null,
+                            onBackToRules = if (inj.mode == InjectMode.LSPATCH || inj.mode == InjectMode.DEX_PATCH) viewModel::backToRulesEditor else null,
                             onClose = viewModel::closeInject,
                         )
                     }
@@ -556,11 +559,12 @@ private fun TargetCard(
                         }
                     }
                     if (!noSdk && state.isSelfTarget) {
-                        // Rev G.1 self-demo: Tinker sendiri sudah punya Modbridge SDK asli →
-                        // Mode B (LSPatch) mengganti provider + schema dengan versi suntikan.
+                        // Rev G.1/G.2 self-demo: Tinker sendiri sudah punya Modbridge SDK asli →
+                        // Mode B (LSPatch, API 28+) atau Mode C (Dex Patch, API 26–27) mengganti
+                        // provider + schema dengan versi suntikan.
                         Spacer(Modifier.height(Spacing.xs))
                         Text(
-                            text = "Self-demo LSPatch: suntik ulang Tinker ini dengan TinkerHookModule. Provider Modbridge asli diganti provider suntikan; toggle rule berefek nyata setelah install ulang.",
+                            text = "Self-demo: suntik ulang Tinker ini dengan Mode B (LSPatch, API 28+) atau Mode C (Dex Patch, Android 8–8.1). Provider Modbridge asli diganti provider suntikan; toggle rule berefek nyata setelah install ulang.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

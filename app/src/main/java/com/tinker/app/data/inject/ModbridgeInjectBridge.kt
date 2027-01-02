@@ -3,16 +3,19 @@ package com.tinker.app.data.inject
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Mode "Suntik SDK (paksa)" — Rev G.1. */
+/** Mode "Suntik SDK (paksa)" — Rev G.1 / Rev G.2. */
 enum class InjectMode(val wire: String) {
     /** Mode A — provider stub: toggle tersimpan, tidak mengubah perilaku app. */
     STUB("stub"),
 
-    /** Mode B — LSPatch: loader + modul hook, toggle berefek nyata sesuai rules. */
+    /** Mode B — LSPatch: loader + modul hook, toggle berefek nyata sesuai rules (API 28+). */
     LSPATCH("lspatch"),
+
+    /** Mode C — Dex Patch (Android 8–8.1, API 26–27): bytecode `method_return` dipatch → baca toggle real-time lewat `TinkerHookRuntime`. */
+    DEX_PATCH("dex_patch"),
 }
 
-/** Hasil mentah JNI `injectStubProvider` / `injectLspatch` (setelah di-parse). */
+/** Hasil mentah JNI `injectStubProvider` / `injectLspatch` / `injectDexPatch` (setelah di-parse). */
 sealed interface InjectBridgeResult {
     data class StubSuccess(
         val unsignedPath: String,
@@ -37,6 +40,25 @@ sealed interface InjectBridgeResult {
         val providerReal: Boolean,
         val androidMin: Int,
         val dexEntry: String,
+        val inputBytes: Long,
+        val outputBytes: Long,
+        val warnings: List<String>,
+    ) : InjectBridgeResult
+
+    /** Rev G.2 — Mode C (Dex Patch): `rules_patched` method_return dipatch di dex, sisanya di-skip + alasan. */
+    data class DexPatchSuccess(
+        val unsignedPath: String,
+        val packageName: String,
+        val authority: String,
+        val rulesTotal: Int,
+        val rulesPatched: Int,
+        val rulesSkipped: Int,
+        val skippedReasons: List<String>,
+        val patchedMethods: Int,
+        val dexPatched: List<String>,
+        val dexEntry: String,
+        val schemaJson: String,
+        val toggles: Int,
         val inputBytes: Long,
         val outputBytes: Long,
         val warnings: List<String>,
@@ -71,6 +93,7 @@ object ModbridgeInjectBridge {
         return when (root.optString("mode", "")) {
             InjectMode.STUB.wire -> parseStub(root)
             InjectMode.LSPATCH.wire -> parseLspatch(root)
+            InjectMode.DEX_PATCH.wire -> parseDexPatch(root)
             else -> InjectBridgeResult.Error("invalid_json", "Mode hasil injeksi tidak dikenal: '${root.optString("mode", "")}'.")
         }
     }
@@ -115,6 +138,43 @@ object ModbridgeInjectBridge {
             outputBytes = root.optLong("output_bytes", 0L),
             warnings = warnings(root),
         )
+    }
+
+    private fun parseDexPatch(root: JSONObject): InjectBridgeResult {
+        val path = root.optString("unsigned_path", "")
+        val pkg = root.optString("package", "")
+        if (path.isBlank() || pkg.isBlank()) {
+            return InjectBridgeResult.Error("invalid_json", "Hasil injeksi Dex Patch tidak lengkap (unsigned_path/package kosong).")
+        }
+        val patched = stringList(root, "dex_patched")
+        val skippedReasons = stringList(root, "skipped_reasons")
+        return InjectBridgeResult.DexPatchSuccess(
+            unsignedPath = path,
+            packageName = pkg,
+            authority = root.optString("authority", "$pkg.tinker.modbridge"),
+            rulesTotal = root.optInt("rules_total", 0),
+            rulesPatched = root.optInt("rules_patched", 0),
+            rulesSkipped = root.optInt("rules_skipped", 0),
+            skippedReasons = skippedReasons,
+            patchedMethods = root.optInt("patched_methods", 0),
+            dexPatched = patched,
+            dexEntry = root.optString("dex_entry", ""),
+            schemaJson = root.optString("schema_json", ""),
+            toggles = root.optInt("toggles", 0),
+            inputBytes = root.optLong("input_bytes", 0L),
+            outputBytes = root.optLong("output_bytes", 0L),
+            warnings = warnings(root),
+        )
+    }
+
+    private fun stringList(root: JSONObject, key: String): List<String> {
+        val arr: JSONArray = root.optJSONArray(key) ?: return emptyList()
+        val out = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val v = arr.optString(i, "").trim()
+            if (v.isNotEmpty()) out.add(v)
+        }
+        return out
     }
 
     private fun warnings(root: JSONObject): List<String> {

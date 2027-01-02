@@ -247,7 +247,7 @@ class ModMenuInjectViewModelTest {
         val h = newHarness(sdkInt = 28)
         h.openRulesEditor()
         assertTrue(h.vm.uiState.value.lspatchSupported)
-        assertEquals(InjectUiState.EditRules, h.vm.uiState.value.inject)
+        assertEquals(InjectUiState.EditRules(InjectMode.LSPATCH), h.vm.uiState.value.inject)
     }
 
     // ── Mode A — Stub Provider ──────────────────────────────────────────────
@@ -355,7 +355,7 @@ class ModMenuInjectViewModelTest {
         h.vm.openInjectDialog()
         h.vm.chooseInjectMode(InjectMode.LSPATCH)
         val s = h.vm.uiState.value
-        assertEquals(InjectUiState.EditRules, s.inject)
+        assertEquals(InjectUiState.EditRules(InjectMode.LSPATCH), s.inject)
         assertEquals(2, s.hookRules.size)
         assertEquals("2 rule didefinisikan → 2 toggle akan aktif di Modbridge provider hasil suntikan", s.rulePreview)
     }
@@ -434,7 +434,7 @@ class ModMenuInjectViewModelTest {
         val h = newHarness()
         h.openRulesEditor()
         h.vm.startLspatchInject()
-        assertEquals(InjectUiState.EditRules, h.vm.uiState.value.inject)
+        assertEquals(InjectUiState.EditRules(InjectMode.LSPATCH), h.vm.uiState.value.inject)
         assertEquals("Minimal 1 rule hook — tambah rule atau pakai preset Self-demo.", h.vm.uiState.value.ruleNotice)
         assertTrue(h.backend.lspatchCalls.isEmpty())
     }
@@ -489,7 +489,7 @@ class ModMenuInjectViewModelTest {
         assertEquals("loader.dex tidak ada", failed.message)
 
         h.vm.backToRulesEditor()
-        assertEquals(InjectUiState.EditRules, h.vm.uiState.value.inject)
+        assertEquals(InjectUiState.EditRules(InjectMode.LSPATCH), h.vm.uiState.value.inject)
         assertEquals(2, h.vm.uiState.value.hookRules.size)
 
         h.vm.startLspatchInject()
@@ -510,7 +510,7 @@ class ModMenuInjectViewModelTest {
         h.vm.backToRulesEditor()
         h.vm.clearHookRules()
         h.vm.startLspatchInject()
-        assertEquals(InjectUiState.EditRules, h.vm.uiState.value.inject)
+        assertEquals(InjectUiState.EditRules(InjectMode.LSPATCH), h.vm.uiState.value.inject)
         assertEquals("Minimal 1 rule hook — tambah rule atau pakai preset Self-demo.", h.vm.uiState.value.ruleNotice)
     }
 
@@ -644,7 +644,7 @@ class ModMenuInjectViewModelTest {
         h.vm.onInstalledSelected("com.tinker.app")
         h.vm.openInjectDialog()
         h.vm.chooseInjectMode(InjectMode.LSPATCH)
-        assertEquals(InjectUiState.EditRules, h.vm.uiState.value.inject)
+        assertEquals(InjectUiState.EditRules(InjectMode.LSPATCH), h.vm.uiState.value.inject)
         h.vm.applySelfDemoPreset()
         assertEquals(2, h.vm.uiState.value.hookRules.size)
         assertEquals("2 rule didefinisikan → 2 toggle akan aktif di Modbridge provider hasil suntikan", h.vm.uiState.value.rulePreview)
