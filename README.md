@@ -856,20 +856,29 @@ Rust tidak disentuh: `cargo test` 95 (native) + 5 (opt), `clippy -D warnings` te
 - Signature APK non-installed dibandingkan dengan sertifikat Tinker yang sedang terpasang;
   kalau Tinker di-build ulang dengan kunci berbeda, pembanding ikut berubah.
 
-## Suntik SDK (paksa) — rev G.1
+## Suntik SDK (paksa) — rev G.1 / G.2.1
 
 **Framing jujur.** "Suntik SDK (paksa)" menambahkan dukungan Modbridge ke APK target yang
-**belum** memakai Modbridge SDK — tanpa menulis ulang bytecode app (bukan smali edit, bukan
-decompile penuh). Ada dua mode dengan konsekuensi berbeda:
+**belum** memakai Modbridge SDK. Mode A/B (rev G.1) menambah provider/LSPatch tanpa menulis
+ulang bytecode app; **Mode C (rev G.2)** adalah satu-satunya jalur yang menulis ulang bytecode:
+hanya `method_return` pada method target yang didefinisikan rule, ditulis ulang ke instruksi
+Dalvik minimal yang memanggil helper `TinkerHookRuntime` (bukan decompile/smali edit penuh,
+bukan hook native). Tiga mode dengan konsekuensi berbeda:
 
-| | **Mode A — Stub Provider (cepat)** | **Mode B — LSPatch Hook (eksperimental, Android 9+)** |
-|---|---|---|
-| Isi suntikan | `classes<N+1>.dex` berisi `InjectedModbridgeProvider` + `<provider>` + `<meta-data>` schema + 1 toggle `injected_flag` | Loader LSPatch v0.6 (`classes.dex` metaloader + `assets/lspatch/loader.dex` + `liblspatch.so` 4 ABI + `origin.apk`) + modul `TinkerHookModule` + `rules.json` + provider Modbridge nyata |
-| Efek toggle | **Stub** — nilai tersimpan di SharedPreferences provider; app target tidak membacanya, perilaku tidak berubah | **Nyata** untuk toggle yang punya rule: nilai return method di-override / field di-set. Toggle tanpa rule tetap stub |
-| Syarat | APK valid (minSdk 26) | **Android 9+ (API 28+)** — gate di UI; minSdk target dinaikkan ke 28 bila lebih rendah |
-| Kapan dipakai | fallback cepat / perangkat < API 28 / hanya butuh provider untuk dibaca overlay | butuh efek nyata (self-demo: force verbose log / ukuran font mono FastLog) |
+| | **Mode A — Stub Provider (cepat)** | **Mode B — LSPatch Hook (eksperimental, Android 9+)** | **Mode C — Dex Patch (Android 8–8.1, API 26–27)** |
+|---|---|---|---|
+| Isi suntikan | `classes<N+1>.dex` berisi `InjectedModbridgeProvider` + `<provider>` + `<meta-data>` schema + 1 toggle `injected_flag` | Loader LSPatch v0.6 (`classes.dex` metaloader + `assets/lspatch/loader.dex` + `liblspatch.so` 4 ABI + `origin.apk`) + modul `TinkerHookModule` + `rules.json` + provider Modbridge nyata | `classes*.dex` target dipatch di tempat (bytecode `method_return` ditulis ulang) + `classes(N+1).dex` berisi `InjectedModbridgeProvider` + `TinkerHookRuntime` + `<provider>` + `<meta-data>` schema `mode:"dex_patch"` |
+| Efek toggle | **Stub** — nilai tersimpan di SharedPreferences provider; app target tidak membacanya, perilaku tidak berubah | **Nyata** untuk toggle yang punya rule: nilai return method di-override / field di-set. Toggle tanpa rule tetap stub | **Nyata untuk `method_return`**: method target memanggil `TinkerHookRuntime.get<Type>("rule_N", default)` yang membaca SharedPreferences `tinker_hook_config` tiap invocation. `field_set` **tidak didukung** di Mode C → dilewati + warning |
+| Syarat | APK valid (minSdk 26) | **Android 9+ (API 28+)** — gate di UI; minSdk target dinaikkan ke 28 bila lebih rendah | **Android 8+ (API 26+)** — aktif di API 26–27, eksperimental di API 28+ (alternatif ringan); minSdk tidak diubah |
+| Kapan dipakai | fallback cepat / hanya butuh provider untuk dibaca overlay | butuh efek nyata lengkap (method + field) di Android 9+ | Android 8–8.1 (API 26–27) yang tidak bisa LSPatch; atau butuh efek `method_return` tanpa LSPatch |
 
-**Peringatan bersama (kedua mode, tampil di dialog):** re-sign mengubah signature APK →
+**Kenapa LSPatch butuh Android 9+ (API 28)?** LSPatch v0.6 menyuntik loader lewat
+`android:appComponentFactory` (`LSPAppComponentFactoryStub`) di manifest — atribut itu baru
+ada sejak API 28. Di API 26–27 tidak ada titik masuk setara yang bisa dipakai loader tanpa
+hack proses, jadi gate API 28 **dipertahankan** (tidak di-hack); perangkat API 26–27 memakai
+Mode C.
+
+**Peringatan bersama (semua mode, tampil di dialog):** re-sign mengubah signature APK →
 **uninstall app asli dulu** (data app lama hilang), tidak bisa update dari Play, signature
 check bisa menolak. Hanya untuk app milik sendiri / uji coba pribadi.
 
@@ -878,34 +887,57 @@ check bisa menolak. Hanya untuk app milik sendiri / uji coba pribadi.
 - Kartu Target, target tanpa SDK (`App belum pakai Modbridge SDK` / `APK belum punya
   Modbridge SDK`) → tombol utama **Suntik SDK (paksa)** + tombol sekunder kecil **Salin SDK
   (manual)** (untuk integrasi source; tidak berubah).
-- Tap → dialog mode: **Stub Provider (cepat)** (Mode A) / **LSPatch Hook (eksperimental,
-  Android 9+)** (Mode B). Di perangkat API < 28 Mode B nonaktif dengan teks "LSPatch butuh
-  Android 9+" + "LSPatch butuh Android 9+ (API 28) — perangkat ini API N"; Mode A tetap bisa.
-- Mode A → langsung injeksi (`Running` → `InjectedReady`). Mode B → editor rules dulu →
-  tombol "Suntik dengan N rule".
+- Tap → dialog **3 mode** (Rev G.2): **Stub Provider (cepat)** (Mode A) / **LSPatch Hook
+  (eksperimental, Android 9+)** (Mode B) / **Dex Patch (Android 8–8.1)** (Mode C; di API 28+
+  berjudul "Dex Patch (eksperimental)").
+  - Mode B nonaktif di API < 28 dengan teks "LSPatch butuh Android 9+ (API 28) — perangkat
+    ini API N"; Mode A tetap bisa.
+  - Mode C aktif di API 26+ ("Dex Patch butuh Android 8+ (API 26) — perangkat ini API N"
+    bila di bawahnya); di API 28+ tetap boleh sebagai alternatif ringan/eksperimental.
+  - Penjelasan Mode C di dialog: "Patch bytecode method target agar membaca nilai toggle dari
+    Modbridge provider secara real-time. Tanpa LSPatch. Hanya method_return yang didukung;
+    field_set butuh API 28+ (LSPatch) atau SDK manual."
+- Mode A → langsung injeksi (`Running` → `InjectedReady`). Mode B dan C → editor rules dulu
+  (`EditRules(mode)`; judul "LSPATCH HOOK — RULES" / "DEX PATCH — RULES") → tombol "Suntik
+  dengan N rule". Di Mode C editor menampilkan preview "N rule didefinisikan → M
+  method_return akan dipatch di dex · K field_set dilewati (butuh API 28+/SDK manual)" dan
+  **warning** bila ada rule `field_set`: "N field_set rule tidak didukung di Mode C (API
+  26–27) — akan dilewati; gunakan SDK manual atau LSPatch (API 28+) untuk field_set" (patch
+  tetap lanjut untuk `method_return`, tidak crash).
 - `InjectedReady(mode, signedPath, summary)`: kartu **APK HASIL SUNTIK** dengan chip mode
-  (`Injected stub` / `LSPatch hook`), ringkasan (paket, authority, dex, modul, ukuran,
-  verifikasi v1/v2, warning), tombol **Simpan APK (.apk)** via SAF `CreateDocument` dan
-  **Install APK hasil** (FileProvider `modmenu.files` → `cacheDir/modmenu-inject/`).
+  (`Injected stub` / `LSPatch hook` / `Dex patch`), ringkasan (paket, authority, dex, modul,
+  rules dipatch/dilewati, ukuran, verifikasi signature, warning), tombol **Simpan APK
+  (.apk)** via SAF `CreateDocument` dan **Install APK hasil** (FileProvider
+  `modmenu.files` → `cacheDir/modmenu-inject/`).
   - Mode A: "Stub terpasang — toggle tidak mengubah perilaku app (mode stub)."
   - Mode B: "N hook aktif — tiap rule jadi 1 toggle di Modbridge provider hasil suntikan."
-  - Keduanya: "Install ulang app asli: uninstall dulu lalu install APK hasil (data app lama
+  - Mode C: "M method dipatch — M dari N rule aktif (K dilewati)" + chip "M method dipatch",
+    "M rule aktif", "provider nyata", "Android 26+"; baris Dex "classes.dex + classes2.dex",
+    baris Rules "M dipatch · K dilewati" + daftar alasan skip.
+  - Label **Tanda tangan** (fix Rev G.2.1) dihitung dari hasil verifikasi apksig aktual:
+    `signed ✓ (v1+v2) · <kunci>` — hanya skema yang benar-benar terverifikasi yang disebut
+    (`signed ✓ (v1)` / `signed ✓ (v2)` / `signed ✗ (tidak terverifikasi)`); tidak pernah
+    mengklaim v2/v3 yang tidak dicek.
+  - Semua mode: "Install ulang app asli: uninstall dulu lalu install APK hasil (data app lama
     hilang)."
-- Gagal → kartu error pola Rev E.1: judul per kode + pesan + `Kode: … · tahap: … · mode: …`
-  + **Lihat detail** / **Salin detail** + **Coba lagi** (+ "Kembali ke editor rules" untuk
-  Mode B).
+- Gagal → kartu error pola Rev E.1: judul per kode (`dex_patch_failed` → "Gagal patch dex
+  (Mode C)", `dex_checksum_recompute_failed` → "Checksum dex gagal dihitung ulang") + pesan +
+  `Kode: … · tahap: … · mode: …` + **Lihat detail** / **Salin detail** + **Coba lagi** (+
+  "Kembali ke editor rules" untuk Mode B dan Mode C).
 - Target terpasang memakai `ApplicationInfo.sourceDir` (base.apk) sebagai sumber; app bundle
   multi-APK diberi catatan "hanya base.apk yang disuntik". Tab APK file memakai salinan cache
   hasil SAF. APK sumber selalu di-stage ke `cacheDir/modmenu-inject/` sebelum disuntik
   (injector Rust menulis APK unsigned di folder input; `/data/app` read-only).
 - Setelah APK hasil di-install ulang dan target dipilih lagi: schema hasil suntikan terbaca
-  dari meta-data → chip status **Injected stub — N toggle (stub)** atau **LSPatch hook — N
-  hook aktif** (menggantikan "Apply tersedia"); overlay berjalan seperti target SDK biasa.
+  dari meta-data → chip status **Injected stub — N toggle (stub)**, **LSPatch hook — N hook
+  aktif**, atau **Dex patch — N method aktif** (menggantikan "Apply tersedia"); overlay
+  berjalan seperti target SDK biasa.
 - **Self-demo Tinker sendiri**: Tinker sudah punya Modbridge SDK asli, jadi kartu Target
-  untuk Tinker menampilkan blok "Self-demo LSPatch" + tombol **Suntik SDK (paksa)** (target
-  terintegrasi). Di dialog, Mode A (stub) **nonaktif** dengan teks "Tidak tersedia untuk
-  Tinker sendiri — provider Modbridge asli sudah ada; pakai Mode B (LSPatch)." — hanya Mode
-  B yang boleh (lihat §Mode B → target terintegrasi).
+  untuk Tinker menampilkan blok "Self-demo: … Mode B (LSPatch, API 28+) atau Mode C (Dex
+  Patch, Android 8–8.1)" + tombol **Suntik SDK (paksa)** (target terintegrasi). Di dialog,
+  Mode A (stub) **nonaktif** dengan teks "Tidak tersedia untuk Tinker sendiri — provider
+  Modbridge asli sudah ada; pakai Mode B (LSPatch, API 28+) atau Mode C (Dex Patch, API
+  26–27)." — hanya Mode B / Mode C yang boleh (lihat §Mode B / §Mode C → target terintegrasi).
 
 ### Mode A — Stub Provider
 
@@ -1013,6 +1045,98 @@ check bisa menolak. Hanya untuk app milik sendiri / uji coba pribadi.
 - **Real-time reaction**: Opsi A — config embedded + hook statis; modul membaca nilai toggle
   dari provider sendiri (SharedPreferences `tinker_hook_config`) pada setiap invocation.
 
+### Mode C — Dex Patch (Android 8–8.1, API 26–27) — rev G.2
+
+Patch bytecode `method_return` di `classes*.dex` target agar membaca toggle Modbridge
+secara real-time lewat helper `TinkerHookRuntime` — tanpa LSPatch, jadi jalan di API 26–27
+(LSPatch butuh API 28+). Di API 28+ tetap tersedia sebagai alternatif ringan/eksperimental.
+
+- **Helper `com.tinker.modbridge.inject.TinkerHookRuntime`** (Java murni,
+  `native/inject-provider/.../TinkerHookRuntime.java`, ikut di-compile ke
+  `modbridge_provider.dex` bersama `InjectedModbridgeProvider`): `getBoolean(String,boolean)`,
+  `getInt(String,int)`, `getLong(String,long)`, `getFloat(String,float)`,
+  `getString(String,String)`. Semua membaca `SharedPreferences("tinker_hook_config")` (prefs
+  yang sama dengan `InjectedModbridgeProvider`) **tiap invocation** → real-time; konteks
+  didapat via `ActivityThread.currentApplication()` (refleksi) dan semua kegagalan jatuh ke
+  nilai default. `tools/build-inject-assets.sh` memverifikasi dex provider memuat kedua kelas.
+- **Rule yang didukung**: hanya `method_return [class] [method] [tipe return] [nilai]` dengan
+  tipe return `boolean`, `int`, `long`, `float`, `String` (`double`/tipe lain → skip
+  `unsupported_return_type`). `field_set` **tidak didukung** di Mode C → skip
+  `field_set_unsupported` + warning (bytecode field write tidak ditulis; butuh LSPatch API
+  28+ atau SDK manual). Alasan skip lain: `no_code` (abstract/native), `has_try` (method
+  punya try/catch table), `class_not_found`, `method_not_found`.
+- **Patch (`native/rust/src/dex_patch.rs`)**: cari class di semua `classes*.dex` (multi-dex),
+  cari method by nama + return descriptor; tulis ulang `code_item` dengan insns minimal:
+  `const-string v0, "<ruleId>"` → muat default (`const/4`/`const/16`/`const`/`const-wide`)
+  → `invoke-static {v0, v1[, v2]}, TinkerHookRuntime.get<Type>` → `move-result*` →
+  `return`/`return-wide`/`return-object`; `registers_size`/`outs_size` disesuaikan
+  (`max(orig, 2 atau 3)`), `ins_size` dipertahankan, `tries_size=0`, `debug_info_off=0`;
+  register hasil tidak menimpa parameter (`v0` key, `v1`/`v2` default, hasil di `v0`).
+- **Rewrite DEX penuh**: string/type/proto/field/method id di-remap (insert terurut untuk
+  string rule id, tipe helper, proto, method helper) + seluruh operand instruksi Dalvik
+  di-remap sesuai format opcode (termasuk payload `0x0100/0x0200/0x0300`, `const-string/jumbo`,
+  `45cc/4rcc`), debug_info, annotations, encoded values, call sites, method handles; section
+  data dibangun ulang mengikuti map_list asli + alignment ART (1 byte untuk class_data/
+  string_data/debug_info/annotation/encoded_array, 4 byte lainnya); SHA-1 (bytes 12..32) dan
+  Adler32 checksum (bytes 8..12) dihitung ulang dan diverifikasi (`verify_dex_checksum`);
+  `dexdump -c` di CI melaporkan "Checksum verified".
+- **Integrasi injector (`modbridge_injector.rs::inject_dex_patch`)**: butuh
+  `modbridge_provider.dex` valid yang memuat `TinkerHookRuntime` (kalau tidak →
+  `dex_inject_failed` detail `helper_class_missing`); baca semua `classes*.dex` (urut indeks);
+  patch; bila 0 rule dipatch → `dex_patch_failed`; verifikasi checksum dex yang berubah
+  (gagal → `dex_checksum_recompute_failed`); schema Modbridge dibuat Rust: `v:1`, `name`,
+  `injected:true`, `stubs:false`, `hooks_active:<jumlah dipatch>`, **`"mode":"dex_patch"`**,
+  toggle per rule (bool→bool; int/long→int rentang default±16; float→float ±1.0;
+  string→enum satu nilai) — rule yang di-skip tetap punya toggle dengan `"stub":true` +
+  `"skip_reason":"…"` dan label "… (skip: alasan)". Manifest: target tanpa SDK → tambah
+  provider + meta-data; target terintegrasi (Tinker sendiri) → provider + schema diganti di
+  tempat (sama seperti Mode B, warning "provider diganti"). `modbridge_provider.dex`
+  disuntik sebagai `classes(N+1).dex` (Deflated); dex target ditulis ulang mempertahankan
+  kompresi asli (STORED tetap STORED, align 16 KB); signature v1 lama dibuang; minSdk tidak
+  diubah. Output JSON: `{"ok":true,"mode":"dex_patch","unsigned_path","package","authority",
+  "rules_total","rules_patched","rules_skipped","skipped_reasons","patched_methods",
+  "dex_patched","dex_entry","schema_json","toggles","input_bytes","output_bytes",
+  "warnings"}`. JNI: `TinkerNative.injectDexPatch`; CLI: `inject_cli dexpatch <apk> <label>
+  <rules.json> <provider.dex>`.
+- **Self-demo Mode C (API 27)**: `rule_1` `method_return`
+  `com.tinker.app.modbridge.ModbridgeSelf.resolveFastLogMonoDp` → `16` (int) → bytecode
+  memanggil `TinkerHookRuntime.getInt("rule_1", 16)` → ukuran font mono FastLog berubah live
+  dari toggle overlay. `rule_2` `field_set` `TinkerLog.verboseEnabled` → **di-skip +
+  warning** di API 27 (tidak ada method boolean setara untuk `verboseEnabled` — hanya getter
+  `isVerbose()`; `setVerbose(boolean)` bukan `method_return`), jadi verbose log butuh
+  LSPatch (API 28+) atau SDK manual. Ini didokumentasikan apa adanya di UI (toggle
+  "… (skip: field_set_unsupported)") dan di CI.
+- **Batasan jujur Mode C**: hanya method yang didefinisikan rule & tanpa try/catch yang
+  dipatch (method dengan `has_try` dilewati); `field_set` tidak didukung; `double`/return
+  tipe lain tidak didukung; method yang di-inline JIT/optimized compiler atau dipanggil dari
+  kode yang sudah ter-inline bisa tidak melewati bytecode hasil patch; semua panggilan
+  helper bergantung pada `ActivityThread.currentApplication()` (kalau konteks belum ada →
+  nilai default); hanya `method_return` non-overload-spesifik (semua overload dengan nama +
+  return cocok yang dipatch).
+
+### Perbaikan keystore PKCS12 / provider BC Android (rev G.2.1)
+
+- **Gejala di HP API 27 (Android 8.1)** saat re-sign (semua mode + Submodul Rust):
+  `Signing APK gagal: exception unwrapping private key - java.security.NoSuchAlgorithmException:
+  no such algorithm: 1.2.840.113549.1.5.12 for provider BC` (`sign_failed · tahap: sign`).
+- **Akar masalah**: `assets/signing/tinker-module-signer.p12` sebelumnya dibuat sebagai
+  PKCS#12 v3 dengan enkripsi PBES2/PBKDF2 (OID `1.2.840.113549.1.5.12`). Provider "BC"
+  bawaan Android 8.1 belum punya `SecretKeyFactory` untuk OID itu; JDK 17/CI lolos karena
+  BC-nya lengkap.
+- **Fix (Opsi A — keystore diganti, APK tidak membengkak)**: `tinker-module-signer.p12`
+  di-regenerasi dengan PBE legacy 3DES (`openssl pkcs12 -certpbe PBE-SHA1-3DES -keypbe
+  PBE-SHA1-3DES -macalg sha1`, tanpa PBES2/PBKDF2; alias `tinker-module`, password
+  `tinker-module-debug`, kunci & sertifikat sama, cert SHA-256 `AC:92:CA:76:…:9F:BA:29`).
+  Tidak ada dependency BouncyCastle yang ditambahkan ke APK (Opsi B tidak diperlukan → tidak
+  ada kenaikan ukuran APK).
+- **Verifikasi**: `keytool -list -v` + `openssl pkcs12 -info` (tanpa OID PBES2/PBKDF2);
+  tes JVM `ModuleSignerTest.keystore_uses_legacy_pbe_without_pbes2_or_pbkdf2_oid` dan
+  `keystore_loads_alias_and_private_key_with_default_pkcs12_provider`; job CI `unit-test`
+  menjalankan cek OID ASN.1 + `keytool -list` + `tools/KeystoreCompatCheck.java` dengan
+  `bcprov-jdk18on-1.78.1.jar` (load alias + ambil private key via provider BC seperti di
+  Android). Berlaku untuk Mode A/B/C dan signer Submodul Rust (memakai `ModuleSigner` + p12
+  yang sama).
+
 ### Chip status (fix rev G.1)
 
 - Bug HP: baris status "Modbridge terdeteksi — 2 toggle" + chip "Apply tersedia" terhimpit →
@@ -1027,27 +1151,40 @@ check bisa menolak. Hanya untuk app milik sendiri / uji coba pribadi.
 - Tidak ada infra UI-test/preview Compose di repo (tidak ada `androidTest` /
   `ui-tooling-preview`); keputusan layout diuji JVM di `ModMenuChipLayoutTest`.
 
-### Tes rev G.1
+### Tes rev G.1 / G.2.1
 
-Kotlin JVM `./gradlew testDebugUnitTest` — **289 tes** (naik dari 222; +67):
+Kotlin JVM `./gradlew testDebugUnitTest` — **307 tes**, 0 gagal (Rev G.1: 289; Rev G.2.1 +18):
 
 | Test | Jumlah | Fokus |
 |------|--------|-------|
-| `HookRulesTest` | 14 | validasi draft, id/label, schema per tipe, range, JSON rules/schema/store, preset Self-demo |
+| `HookRulesTest` | 16 | validasi draft, id/label, schema per tipe, range, JSON rules/schema/store, preset Self-demo, schema `mode:"dex_patch"` + label "Dex patch — N method aktif" + roundtrip |
 | `HookRuleStoreTest` | 5 | nama berkas `modmenu_hookrules_<pkg>.json`, save/load per target, korup → kosong |
-| `ModbridgeInjectorTest` | 12 | bridge JSON stub/lspatch/error, staging input, alur Mode A/B (fake JNI+signer), asset hilang, sign gagal |
-| `ModMenuInjectViewModelTest` | 27 | dialog mode, gate API 28, Mode A/B, editor rules, preset, persist, retry, reset, self-demo Tinker (Mode A ditolak + gate, Mode B preset) |
+| `ModbridgeInjectorTest` | 17 | bridge JSON stub/lspatch/dex_patch/error, staging input, alur Mode A/B/C (fake JNI+signer), asset hilang, sign gagal |
+| `ModMenuInjectViewModelTest` | 36 | dialog 3 mode, gate API 25/27/28/30, Mode A/B/C, editor rules, preset, persist, retry, reset, self-demo Tinker, warning `field_set` Mode C, state `InjectedReady(dex_patch)`, label signature jujur |
 | `ModMenuChipLayoutTest` | 9 | keputusan StatusRow muat/tidak muat, label chip 1 baris, judul error |
+| `ModuleSignerTest` | 7 | (Rev G.2.1 +2) keystore tanpa OID PBES2/PBKDF2, load alias + private key via provider PKCS12 default |
 
-Rust: `cargo test` **127 tes** (naik dari 95; +32) — `axml` 8, `modbridge_injector` 24
-(termasuk target terintegrasi: replace provider in-place, stub ditolak `authority_conflict`,
-padding 0xD935 konsisten + 16 KB aligned); `clippy -D warnings` bersih.
+Rust: `cargo test` **143 tes** (Rev G.1: 127; +16) — lib 116 (termasuk `dex_patch` 11:
+patch int/bool/String/long/float, skip abstract/native/try-catch/unsupported, multi-dex,
+remap id + checksum SHA-1/Adler32, helper class; `modbridge_injector` 29 termasuk Mode C:
+patch dex + provider/helper + schema `dex_patch` + toggle stub/skip_reason, multi-dex,
+target terintegrasi ganti provider di tempat, error `rules_invalid`/`dex_patch_failed`/
+`dex_inject_failed`/`io_error`) + integrasi 2 + 13 + 12; `clippy --all-targets -D warnings`
+bersih. CI `build-apk` menambah langkah "Validasi Mode C — Dex Patch end-to-end": self-demo
+di APK Tinker asli (rule_1 dipatch → `dexdump -c` "Checksum verified" + bytecode memanggil
+`TinkerHookRuntime.getInt`; rule_2 `field_set` skip + warning; provider diganti di tempat;
+schema `mode:"dex_patch"`; minSdk tetap 26; apksigner/zipalign 16 KB/unzip -t). Artifact
+APK: `tinker-revG2_1-debug-apk`.
 
-### Limitasi jujur (rev G.1)
+### Limitasi jujur (rev G.1 / G.2.1)
 
 - Mode A = stub: toggle tersimpan tapi **tidak** mengubah perilaku app (UI menulis jujur).
-- Mode B butuh Android 9+ dan hanya berefek untuk method/field yang di-rule; app dengan
-  proteksi bisa menolak/mendeteksi (lihat di atas).
+- Mode B butuh Android 9+ (API 28, AppComponentFactory) dan hanya berefek untuk method/field
+  yang di-rule; app dengan proteksi bisa menolak/mendeteksi (lihat di atas).
+- Mode C (Dex Patch): hanya `method_return` (bool/int/long/float/String) pada method tanpa
+  try/catch; `field_set` dilewati + warning di API 26–27 (self-demo `TinkerLog.verboseEnabled`
+  termasuk yang dilewati); method abstract/native/ber-try-catch dilewati; tidak ada patch
+  `field_set` bytecode di API 26–27.
 - Injector hanya base.apk (split APK app bundle tidak ikut).
 - Tidak ada bypass IAP/DRM/lisensi, tidak ada memory scan/ptrace/root/hook native lintas-UID,
   tidak ada network/telemetry, tidak ada auto-detect variabel hook.
@@ -1074,6 +1211,7 @@ mengubah signature.
 | **F** ✅ | Submodul Rust — crate modul `tinker_opt` (`opt`) + artifact CI `tinker-module-opt`, inserter ZIP Rust (`insertModuleUnsigned`, `.so` STORED align 16 KB, buang signature lama, aturan ABI arm64-v8a), re-sign `apksig` v1+v2 dengan keystore personal debug, layar Submodul Rust + kartu ke-3 Home (`ic_module`) |
 | **G** ✅ | Mod Menu — overlay debug app sendiri: Modbridge SDK (ContentProvider permission signature + schema meta-data), self-provider Tinker (`verbose_log`, `fastlog_mono_dp`), layar 3 mode (Auto discover / Preset / Custom) + target Terpasang/APK, overlay FGS `specialUse` (FAB coral draggable + panel + edge handle + notifikasi), kartu ke-4 Home (`ic_mod_menu`) |
 | **G.1** ✅ | Suntik SDK (paksa) dua mode — Mode A Stub Provider (dex stub + provider + meta-data schema, re-sign p12) & Mode B LSPatch Hook v0.6 (Android 9+: loader LSPatch + `TinkerHookModule` + rules editor per-target + preset Self-demo + real-time on-invocation), AXML parser/editor Rust, fix chip status 1 baris (`StatusRow`), artifact `tinker-revG1-debug-apk` |
+| **G.2.1** ✅ | Mode C Dex Patch (Android 8–8.1, API 26–27): patch bytecode `method_return` di `classes*.dex` + helper `TinkerHookRuntime` (prefs `tinker_hook_config`, real-time) + rewrite DEX penuh (remap id, checksum SHA-1/Adler32) + multi-dex + skip reasons + schema `mode:"dex_patch"`; dialog 3 mode + gate API + warning `field_set`; hotfix keystore PKCS12 legacy PBE 3DES (tanpa PBES2/PBKDF2, error BC API 27); label signature jujur `signed ✓ (v1+v2)`; artifact `tinker-revG2_1-debug-apk` |
 
 > Catatan: rev D **tidak** menambah T2/T3, Room, network, atau menaikkan minSdk. Rev F =
 > Submodul Rust (bukan transpile T3 — T3 tetap belum dikerjakan). minSdk tetap 26; FastLog,
