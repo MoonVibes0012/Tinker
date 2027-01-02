@@ -1,9 +1,19 @@
 package com.tinker.app.feature.modmenu
 
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tinker.app.core.log.TinkerLog
 import com.tinker.app.core.util.Result
+import com.tinker.app.data.inject.HookRule
+import com.tinker.app.data.inject.HookRuleKind
+import com.tinker.app.data.inject.HookRuleStore
+import com.tinker.app.data.inject.HookRules
+import com.tinker.app.data.inject.HookValueType
+import com.tinker.app.data.inject.InjectMode
+import com.tinker.app.data.inject.InjectOutcome
+import com.tinker.app.data.inject.ModbridgeInjector
+import com.tinker.app.data.inject.SelfDemoPreset
 import com.tinker.app.modbridge.ModValue
 import com.tinker.app.modbridge.ModbridgeJson
 import kotlinx.coroutines.CoroutineDispatcher
@@ -19,13 +29,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Logika layar Mod Menu (Rev G):
+ * Logika layar Mod Menu (Rev G + Rev G.1):
  * - daftar target terpasang (launcher intent via <queries>) / APK file (SAF);
  * - scan schema Modbridge + signature APK vs cert Tinker;
  * - 3 mode: Auto discover (default), Preset (tersimpan per-target), Custom
  *   (template + editor manual);
  * - gate izin overlay + POST_NOTIFICATIONS (fallback edge handle);
- * - mulai/stop overlay lewat [ModOverlayController].
+ * - mulai/stop overlay lewat [ModOverlayController];
+ * - Rev G.1 "Suntik SDK (paksa)": Mode A Stub Provider / Mode B LSPatch Hook
+ *   (editor rules per-target + preset Self-demo + gate API 28+).
  *
  * Semua dependensi Android diinjeksi lewat konstruktor supaya bisa diuji JVM.
  */
@@ -41,6 +53,12 @@ class ModMenuViewModel(
     private val sdkText: () -> String = { "" },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    /** Rev G.1: simpan rules hook per-target (`modmenu_hookrules_<pkg>.json`). */
+    private val hookRuleStore: HookRuleStore? = null,
+    /** Rev G.1: orkestrator injeksi (aset → JNI Rust → re-sign p12). */
+    private val injector: ModbridgeInjector? = null,
+    /** Rev G.1: API level perangkat — gate Mode B LSPatch butuh 28+. */
+    private val sdkInt: Int = Build.VERSION.SDK_INT,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -49,6 +67,7 @@ class ModMenuViewModel(
             overlayPermissionGranted = permissionGate.canDrawOverlays(),
             notificationsRequired = permissionGate.notificationsRequired(),
             notificationsGranted = permissionGate.notificationsGranted(),
+            sdkInt = sdkInt,
         ),
     )
     val uiState: StateFlow<ModMenuUiState> = _uiState.asStateFlow()
@@ -100,6 +119,8 @@ class ModMenuViewModel(
             versionCode = app.versionCode,
             schema = scan.schema,
             schemaError = scan.schemaError,
+            sourceApkPath = scan.sourceApkPath,
+            splitApks = scan.splitApks,
         )
         applyPickedTarget(target, oldApk)
     }
@@ -142,6 +163,9 @@ class ModMenuViewModel(
                             customValues = emptyMap(),
                             computedValues = emptyMap(),
                             starting = false,
+                            hookRules = emptyList(),
+                            ruleNotice = null,
+                            inject = InjectUiState.Closed,
                         )
                     }
                     TinkerLog.w("ModMenu", "scan APK gagal: ${result.message}")
@@ -152,6 +176,7 @@ class ModMenuViewModel(
 
     private fun applyPickedTarget(target: ModTarget, oldApkPath: String?) {
         if (oldApkPath != null && oldApkPath != target.apkPath) deleteApk(oldApkPath)
+        injectGeneration++ // hasil injeksi target lama yang selesai belakangan diabaikan
         val schema = target.schema
         _uiState.update {
             it.copy(
@@ -165,6 +190,9 @@ class ModMenuViewModel(
                 computedValues = schema?.defaults() ?: emptyMap(),
                 notice = null,
                 starting = false,
+                hookRules = emptyList(),
+                ruleNotice = null,
+                inject = InjectUiState.Closed,
             )
         }
         TinkerLog.i(
@@ -172,6 +200,17 @@ class ModMenuViewModel(
             "target dipilih: ${target.packageName} · ${target.bridgeStatus} · ${schema?.toggles?.size ?: 0} toggle",
         )
         loadPresets(target.packageName)
+        loadHookRules(target.packageName)
+    }
+
+    private fun loadHookRules(packageName: String) {
+        val store = hookRuleStore ?: return
+        viewModelScope.launch {
+            val list = runCatching { store.load(packageName) }.getOrElse { emptyList() }
+            mutate { state ->
+                if (state.target?.packageName == packageName) state.copy(hookRules = list) else state
+            }
+        }
     }
 
     private fun loadPresets(packageName: String) {
@@ -427,6 +466,7 @@ class ModMenuViewModel(
     }
 
     private fun resetToIdle(notice: String?) {
+        injectGeneration++ // batalkan hasil injeksi yang masih berjalan
         val oldApk = (_uiState.value.target as? ApkTarget)?.apkPath
         oldApk?.let { deleteApk(it) }
         _uiState.update {
@@ -441,7 +481,224 @@ class ModMenuViewModel(
                 computedValues = emptyMap(),
                 starting = false,
                 notice = notice,
+                hookRules = emptyList(),
+                ruleNotice = null,
+                inject = InjectUiState.Closed,
             )
+        }
+    }
+
+    // ── Suntik SDK (paksa) — Rev G.1 ───────────────────────────────────────
+
+    /** Nomor generasi injeksi — hasil proses lama yang selesai belakangan diabaikan. */
+    private var injectGeneration = 0
+
+    /** Tombol utama "Suntik SDK (paksa)" → dialog pilih mode. */
+    fun openInjectDialog() {
+        val state = _uiState.value
+        if (!state.showsInjectAction) return
+        if (state.inject is InjectUiState.Running) return
+        if (state.inject is InjectUiState.ChooseMode || state.inject is InjectUiState.EditRules) return
+        _uiState.update { it.copy(inject = InjectUiState.ChooseMode, notice = null, ruleNotice = null) }
+    }
+
+    /** Tutup dialog / editor / hasil injeksi (tidak berlaku saat Running). */
+    fun closeInject() {
+        if (_uiState.value.inject is InjectUiState.Running) return
+        _uiState.update { it.copy(inject = InjectUiState.Closed, ruleNotice = null) }
+    }
+
+    /**
+     * Pilih mode di dialog: STUB langsung jalan (Mode A); LSPATCH membuka
+     * editor rules (Mode B) — ditolak bila API < 28.
+     */
+    fun chooseInjectMode(mode: InjectMode) {
+        val state = _uiState.value
+        if (state.inject !is InjectUiState.ChooseMode) return
+        val target = state.target ?: return
+        when (mode) {
+            InjectMode.STUB -> launchInject(InjectMode.STUB, target)
+            InjectMode.LSPATCH -> {
+                if (!state.lspatchSupported) {
+                    _uiState.update { it.copy(notice = state.lspatchGateText) }
+                    TinkerLog.w("ModMenu", "LSPatch ditolak: API ${state.sdkInt} < 28")
+                    return
+                }
+                _uiState.update { it.copy(inject = InjectUiState.EditRules, ruleNotice = null, notice = null) }
+            }
+        }
+    }
+
+    /** Editor rules: kembali ke dialog pilih mode. */
+    fun backToModeChoice() {
+        if (_uiState.value.inject !is InjectUiState.EditRules) return
+        _uiState.update { it.copy(inject = InjectUiState.ChooseMode, ruleNotice = null) }
+    }
+
+    /**
+     * Tambah satu rule hook (editor Mode B). Validasi lewat [HookRules.draft];
+     * gagal → `ruleNotice` diisi pesan, daftar rules tidak berubah.
+     */
+    fun addHookRule(kind: HookRuleKind, className: String, member: String, valueType: HookValueType, valueRaw: String): Boolean {
+        val state = _uiState.value
+        if (state.inject !is InjectUiState.EditRules) return false
+        val target = state.target ?: return false
+        val draft = when (val d = HookRules.draft(kind, className, member, valueType, valueRaw)) {
+            is Result.Error -> {
+                _uiState.update { it.copy(ruleNotice = d.message) }
+                return false
+            }
+            is Result.Success -> d.data
+        }
+        val next = when (val r = HookRules.add(state.hookRules, draft)) {
+            is Result.Error -> {
+                _uiState.update { it.copy(ruleNotice = r.message) }
+                return false
+            }
+            is Result.Success -> r.data
+        }
+        _uiState.update { it.copy(hookRules = next, ruleNotice = "Rule ${next.last().id} ditambahkan") }
+        persistHookRules(target.packageName, next)
+        TinkerLog.i("ModMenu", "hook rule ditambah: ${next.last().id} · ${draft.kind.wire} ${draft.className}.${draft.member}")
+        return true
+    }
+
+    /** Hapus satu rule hook berdasarkan id (`rule_<n>`). */
+    fun removeHookRule(id: String) {
+        val state = _uiState.value
+        if (state.inject !is InjectUiState.EditRules) return
+        val target = state.target ?: return
+        val next = HookRules.remove(state.hookRules, id)
+        if (next.size == state.hookRules.size) return
+        _uiState.update { it.copy(hookRules = next, ruleNotice = "Rule $id dihapus") }
+        persistHookRules(target.packageName, next)
+    }
+
+    /** Preset "Self-demo hook" — mengganti rules editor dengan preset Tinker sendiri. */
+    fun applySelfDemoPreset() {
+        val state = _uiState.value
+        if (state.inject !is InjectUiState.EditRules) return
+        val target = state.target ?: return
+        val rules = SelfDemoPreset.rules()
+        _uiState.update { it.copy(hookRules = rules, ruleNotice = "Preset Self-demo dimuat — ${rules.size} rule untuk Tinker sendiri") }
+        persistHookRules(target.packageName, rules)
+        TinkerLog.i("ModMenu", "preset Self-demo dimuat · ${target.packageName}")
+    }
+
+    /** Kosongkan semua rule target ini. */
+    fun clearHookRules() {
+        val state = _uiState.value
+        if (state.inject !is InjectUiState.EditRules) return
+        val target = state.target ?: return
+        _uiState.update { it.copy(hookRules = emptyList(), ruleNotice = "Semua rule dihapus") }
+        persistHookRules(target.packageName, emptyList())
+    }
+
+    /** Tombol "Suntik dengan N rule" di editor Mode B. */
+    fun startLspatchInject() {
+        val state = _uiState.value
+        if (state.inject !is InjectUiState.EditRules) return
+        val target = state.target ?: return
+        if (!state.lspatchSupported) {
+            _uiState.update { it.copy(notice = state.lspatchGateText) }
+            return
+        }
+        if (state.hookRules.isEmpty()) {
+            _uiState.update { it.copy(ruleNotice = "Minimal 1 rule hook — tambah rule atau pakai preset Self-demo.") }
+            return
+        }
+        launchInject(InjectMode.LSPATCH, target)
+    }
+
+    /** Coba lagi dari kartu error dengan mode yang sama. */
+    fun retryInject() {
+        val failed = _uiState.value.inject as? InjectUiState.Failed ?: return
+        val target = _uiState.value.target ?: return
+        if (failed.mode == InjectMode.LSPATCH) {
+            if (!_uiState.value.lspatchSupported) return
+            if (_uiState.value.hookRules.isEmpty()) {
+                _uiState.update { it.copy(inject = InjectUiState.EditRules, ruleNotice = "Minimal 1 rule hook — tambah rule atau pakai preset Self-demo.") }
+                return
+            }
+        }
+        launchInject(failed.mode, target)
+    }
+
+    /** Dari kartu error Mode B → kembali ke editor rules. */
+    fun backToRulesEditor() {
+        val failed = _uiState.value.inject as? InjectUiState.Failed ?: return
+        if (failed.mode != InjectMode.LSPATCH) return
+        _uiState.update { it.copy(inject = InjectUiState.EditRules, ruleNotice = null) }
+    }
+
+    private fun persistHookRules(packageName: String, rules: List<HookRule>) {
+        val store = hookRuleStore ?: return
+        viewModelScope.launch {
+            runCatching { store.save(packageName, rules) }
+                .onFailure { e ->
+                    _uiState.update { it.copy(ruleNotice = "Gagal simpan rules: ${e.message ?: "error"}") }
+                    TinkerLog.w("ModMenu", "gagal simpan hook rules: ${e.message}")
+                }
+        }
+    }
+
+    private fun launchInject(mode: InjectMode, target: ModTarget) {
+        val state = _uiState.value
+        if (state.phase !is ModMenuPhase.Picked || state.target?.packageName != target.packageName) return
+        val generation = ++injectGeneration
+        val sourcePath = target.injectSourceApkPath
+        if (sourcePath.isNullOrBlank()) {
+            _uiState.update {
+                it.copy(
+                    inject = InjectUiState.Failed(
+                        mode, "io_error",
+                        "APK sumber target tidak terbaca — coba pilih ulang target atau pakai APK file.",
+                        target.packageName, InjectOutcome.STAGE_PREPARE,
+                    ),
+                )
+            }
+            return
+        }
+        val inj = injector
+        if (inj == null) {
+            _uiState.update {
+                it.copy(
+                    inject = InjectUiState.Failed(
+                        mode, "asset_missing", "Injector tidak tersedia di build ini.", null, InjectOutcome.STAGE_PREPARE,
+                    ),
+                )
+            }
+            return
+        }
+        val rules = if (mode == InjectMode.LSPATCH) state.hookRules else emptyList()
+        _uiState.update { it.copy(inject = InjectUiState.Running(mode), notice = null, ruleNotice = null) }
+        TinkerLog.i("ModMenu", "suntik SDK mulai · ${target.packageName} · mode=${mode.wire} · rules=${rules.size}")
+        viewModelScope.launch {
+            val outcome = withContext(ioDispatcher) {
+                runCatching {
+                    when (mode) {
+                        InjectMode.STUB -> inj.injectStub(sourcePath, target.label)
+                        InjectMode.LSPATCH -> inj.injectLspatch(sourcePath, target.label, rules)
+                    }
+                }.getOrElse { t ->
+                    InjectOutcome.Failure("panic", "Injeksi gagal: ${t.message ?: t.javaClass.simpleName}", t.javaClass.name, InjectOutcome.STAGE_INJECT)
+                }
+            }
+            if (generation != injectGeneration) return@launch
+            mutate { cur ->
+                if (cur.target?.packageName != target.packageName || cur.phase !is ModMenuPhase.Picked) {
+                    cur
+                } else {
+                    when (outcome) {
+                        is InjectOutcome.Success -> cur.copy(inject = InjectUiState.InjectedReady(mode, outcome.summary.signedPath, outcome.summary))
+                        is InjectOutcome.Failure -> cur.copy(inject = InjectUiState.Failed(mode, outcome.code, outcome.message, outcome.detail, outcome.stage))
+                    }
+                }
+            }
+            when (outcome) {
+                is InjectOutcome.Success -> TinkerLog.i("ModMenu", "suntik SDK sukses · ${target.packageName} · mode=${mode.wire} · ${outcome.summary.outputBytes} B")
+                is InjectOutcome.Failure -> TinkerLog.w("ModMenu", "suntik SDK gagal · ${target.packageName} · ${outcome.code}: ${outcome.message}")
+            }
         }
     }
 

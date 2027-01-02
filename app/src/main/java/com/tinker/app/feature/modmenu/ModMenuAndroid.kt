@@ -14,6 +14,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.tinker.app.core.util.Result
 import com.tinker.app.data.apk.ApkPicker
+import com.tinker.app.data.inject.AndroidInjectEnv
+import com.tinker.app.data.inject.HookRuleStore
+import com.tinker.app.data.inject.ModbridgeInjector
 import com.tinker.app.modbridge.ModbridgeContract
 import com.tinker.app.modbridge.ModbridgeJson
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +65,10 @@ class ModTargetRepository(private val context: Context) {
     @Suppress("DEPRECATION")
     fun scanInstalled(packageName: String): InstalledScan {
         val ai = pm.getApplicationInfo(packageName, PackageManager.GET_META_DATA)
-        return scanMeta(ai.metaData?.getString(ModbridgeContract.META_DATA_SCHEMA))
+        val base = scanMeta(ai.metaData?.getString(ModbridgeContract.META_DATA_SCHEMA))
+        // Rev G.1: path base.apk untuk "Suntik SDK (paksa)" + flag app bundle multi-APK.
+        val splits = runCatching { ai.splitSourceDirs?.isNotEmpty() == true }.getOrDefault(false)
+        return base.copy(sourceApkPath = ai.sourceDir, splitApks = splits)
     }
 
     /**
@@ -180,6 +186,9 @@ object ModMenuViewModelFactory {
         val sdkReadme = {
             app.assets.open("modbridge/sdk/README.md").bufferedReader().use { it.readText() }
         }
+        // Rev G.1: store rules hook per-target + orkestrator Suntik SDK.
+        val hookRuleStore = HookRuleStore(presetDir)
+        val injector = ModbridgeInjector(AndroidInjectEnv(app))
         return viewModelFactory {
             initializer {
                 ModMenuViewModel(
@@ -192,6 +201,9 @@ object ModMenuViewModelFactory {
                     permissionGate = AndroidModPermissionGate(app),
                     overlay = ServiceModOverlayController(app),
                     sdkText = sdkReadme,
+                    hookRuleStore = hookRuleStore,
+                    injector = injector,
+                    sdkInt = Build.VERSION.SDK_INT,
                 )
             }
         }

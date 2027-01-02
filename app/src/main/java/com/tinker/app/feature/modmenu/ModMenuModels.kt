@@ -23,6 +23,10 @@ data class InstalledApp(
 data class InstalledScan(
     val schema: ModbridgeSchema?,
     val schemaError: String? = null,
+    /** Rev G.1: path APK sumber app terpasang (`ApplicationInfo.sourceDir`) untuk "Suntik SDK". */
+    val sourceApkPath: String? = null,
+    /** Rev G.1: app bundle multi-APK — hanya base.apk yang bisa disuntik. */
+    val splitApks: Boolean = false,
 )
 
 /** Hasil scan APK non-installed (getPackageArchiveInfo + signature check). */
@@ -71,6 +75,10 @@ data class InstalledTarget(
     override val versionCode: Long,
     override val schema: ModbridgeSchema?,
     override val schemaError: String? = null,
+    /** Rev G.1: APK sumber app terpasang (base.apk) untuk disuntik Modbridge. */
+    val sourceApkPath: String? = null,
+    /** Rev G.1: app bundle multi-APK — peringatan jujur di alur suntik. */
+    val splitApks: Boolean = false,
 ) : ModTarget {
     override val bridgeStatus: ModBridgeStatus
         get() = if (schema != null) ModBridgeStatus.DETECTED else ModBridgeStatus.NOT_INTEGRATED
@@ -91,6 +99,20 @@ data class ApkTarget(
     override val bridgeStatus: ModBridgeStatus
         get() = if (schema != null) ModBridgeStatus.PREVIEW_ONLY else ModBridgeStatus.APK_NO_SCHEMA
 }
+
+/**
+ * Path APK sumber yang bisa disuntik "Suntik SDK (paksa)": app terpasang →
+ * `sourceDir` (base.apk); APK file → salinan cache hasil SAF. Null = tidak ada.
+ */
+val ModTarget.injectSourceApkPath: String?
+    get() = when (this) {
+        is InstalledTarget -> sourceApkPath
+        is ApkTarget -> apkPath
+    }
+
+/** Rev G.1: target multi-APK (app bundle) — hanya base.apk yang disuntik. */
+val ModTarget.hasSplitApks: Boolean
+    get() = this is InstalledTarget && splitApks
 
 enum class ModTargetTab(val label: String) { INSTALLED("Terpasang"), APK_FILE("APK file") }
 

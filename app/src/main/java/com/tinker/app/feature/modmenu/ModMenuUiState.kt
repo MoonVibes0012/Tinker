@@ -1,7 +1,47 @@
 package com.tinker.app.feature.modmenu
 
+import com.tinker.app.data.inject.HookRule
+import com.tinker.app.data.inject.InjectMode
+import com.tinker.app.data.inject.InjectSummary
 import com.tinker.app.modbridge.ModValue
 import com.tinker.app.modbridge.ModbridgeSchema
+
+/**
+ * State alur "Suntik SDK (paksa)" (Rev G.1) — machine kecil di dalam
+ * [ModMenuUiState.inject]:
+ *
+ * `Closed → ChooseMode → (STUB) Running → InjectedReady | Failed`
+ * `ChooseMode → EditRules → Running → InjectedReady | Failed`
+ */
+sealed interface InjectUiState {
+    /** Tidak ada alur injeksi aktif. */
+    data object Closed : InjectUiState
+
+    /** Dialog pilih mode: Stub Provider (cepat) / LSPatch Hook (Android 9+). */
+    data object ChooseMode : InjectUiState
+
+    /** Editor rules Mode B (in-page) sebelum injeksi. */
+    data object EditRules : InjectUiState
+
+    /** Injeksi + re-sign berjalan di background. */
+    data class Running(val mode: InjectMode) : InjectUiState
+
+    /** Sukses: APK signed siap disimpan (SAF) / di-install ulang. */
+    data class InjectedReady(
+        val mode: InjectMode,
+        val signedPath: String,
+        val summary: InjectSummary,
+    ) : InjectUiState
+
+    /** Gagal terstruktur — kartu error pola Rev E.1 (Lihat/Salin detail). */
+    data class Failed(
+        val mode: InjectMode,
+        val code: String,
+        val message: String,
+        val detail: String?,
+        val stage: String,
+    ) : InjectUiState
+}
 
 /**
  * State lengkap layar Mod Menu. Semua turunan (target, schema, bisa mulai,
@@ -27,6 +67,14 @@ data class ModMenuUiState(
     val notificationsAsked: Boolean = false,
     val notice: String? = null,
     val starting: Boolean = false,
+    /** API level perangkat (diinjeksi; gate LSPatch butuh 28+). */
+    val sdkInt: Int = 0,
+    /** Rules hook Mode B untuk target terpilih (dimuat dari `modmenu_hookrules_<pkg>.json`). */
+    val hookRules: List<HookRule> = emptyList(),
+    /** Pesan validasi / info editor rules. */
+    val ruleNotice: String? = null,
+    /** Alur Suntik SDK (Rev G.1). */
+    val inject: InjectUiState = InjectUiState.Closed,
 ) {
     /** Target aktif (Picked atau OverlayRunning). */
     val target: ModTarget?
@@ -64,7 +112,42 @@ data class ModMenuUiState(
     val isError: Boolean
         get() = phase is ModMenuPhase.Error
 
+    // ── Suntik SDK (paksa) — Rev G.1 ───────────────────────────────────────
+
+    /** LSPatch hook butuh Android 9+ (API 28+). */
+    val lspatchSupported: Boolean
+        get() = sdkInt >= LSPATCH_MIN_SDK
+
+    /** Target terpilih belum punya Modbridge SDK → tombol "Suntik SDK (paksa)" relevan. */
+    val showsInjectAction: Boolean
+        get() = phase is ModMenuPhase.Picked && target?.schema == null
+
+    /** Tombol utama "Suntik SDK (paksa)" bisa ditekan (dialog belum terbuka / percobaan gagal). */
+    val canOpenInjectDialog: Boolean
+        get() = showsInjectAction && (inject is InjectUiState.Closed || inject is InjectUiState.Failed)
+
+    /** Injeksi sedang berjalan (tombol utama ditampilkan nonaktif). */
+    val injectRunning: Boolean
+        get() = inject is InjectUiState.Running
+
+    val injectReady: InjectUiState.InjectedReady?
+        get() = inject as? InjectUiState.InjectedReady
+
+    /** Teks gate untuk perangkat di bawah API 28. */
+    val lspatchGateText: String
+        get() = lspatchGateText(sdkInt)
+
+    /** Preview editor rules: "N rule didefinisikan → N toggle akan aktif …". */
+    val rulePreview: String
+        get() = rulePreview(hookRules.size)
+
     companion object {
+        const val LSPATCH_MIN_SDK = 28
         const val NOTIF_DENIED_NOTICE = "Notifikasi ditolak — gunakan edge handle untuk restore setelah Hide"
+
+        fun lspatchGateText(sdkInt: Int): String = "LSPatch butuh Android 9+ (API 28) — perangkat ini API $sdkInt"
+
+        fun rulePreview(count: Int): String =
+            "$count rule didefinisikan → $count toggle akan aktif di Modbridge provider hasil suntikan"
     }
 }
