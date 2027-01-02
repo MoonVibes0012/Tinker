@@ -38,6 +38,22 @@ jobs:
             "$SDKMANAGER" "platforms;${ANDROID_PLATFORM}" "build-tools;${ANDROID_BUILD_TOOLS}" >/dev/null
           fi
 
+      - name: Verifikasi keystore PKCS12 kompatibel BC Android (tanpa PBES2/PBKDF2)
+        run: |
+          set -euo pipefail
+          KS=app/src/main/assets/signing/tinker-module-signer.p12
+          python3 - "$KS" <<'PY'
+          import sys
+          b = open(sys.argv[1], 'rb').read()
+          for name, oid in [("PBES2", "2a864886f70d01050d"), ("PBKDF2", "2a864886f70d01050c")]:
+              assert bytes.fromhex(oid) not in b, f"OID {name} terlarang ada di keystore"
+          assert bytes.fromhex("2a864886f70d010c0103") in b, "PBE legacy 3DES tidak ada"
+          print("OID keystore OK: tanpa PBES2/PBKDF2, PBE 3DES ada")
+          PY
+          keytool -list -keystore "$KS" -storetype PKCS12 -storepass tinker-module-debug | grep -q tinker-module
+          curl -fsSL -o /tmp/bcprov-jdk18on-1.78.1.jar https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.78.1/bcprov-jdk18on-1.78.1.jar
+          java -cp /tmp/bcprov-jdk18on-1.78.1.jar tools/KeystoreCompatCheck.java "$KS" tinker-module-debug tinker-module
+
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit tests

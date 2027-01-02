@@ -7,6 +7,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.security.KeyStore
+import java.security.PrivateKey
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -153,5 +155,51 @@ class ModuleSignerTest {
         val other = ModuleSigner.nextSignedFile(File(dir, "hasil.apk"), dir)
         assertEquals("signed-hasil.apk", other.name)
         dir.deleteRecursively()
+    }
+
+    // ── Rev G.2.1 — regresi keystore kompatibel provider BC Android ──────────
+
+    /** Cari urutan byte OID DER (tanpa tag/length) di dalam berkas. */
+    private fun ByteArray.containsOid(hex: String): Boolean {
+        val needle = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        if (needle.isEmpty() || needle.size > size) return false
+        outer@ for (i in 0..size - needle.size) {
+            for (j in needle.indices) if (this[i + j] != needle[j]) continue@outer
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Rev G.2.1 — hotfix Android 8.1 (API 27):
+     * `NoSuchAlgorithmException: no such algorithm: 1.2.840.113549.1.5.12 for
+     * provider BC` terjadi karena p12 lama memakai PBES2/PBKDF2. Keystore
+     * wajib memakai PBE legacy (pbeWithSHA1And3-KeyTripleDES-CBC) saja.
+     */
+    @Test
+    fun keystore_uses_legacy_pbe_without_pbes2_or_pbkdf2_oid() {
+        val bytes = keystoreBytes()
+        assertFalse(
+            "OID PBES2 (1.2.840.113549.1.5.13) tidak boleh ada di p12",
+            bytes.containsOid("2a864886f70d01050d"),
+        )
+        assertFalse(
+            "OID PBKDF2 (1.2.840.113549.1.5.12) tidak boleh ada di p12",
+            bytes.containsOid("2a864886f70d01050c"),
+        )
+        assertTrue(
+            "p12 harus memakai PBE legacy 3DES (1.2.840.113549.1.12.1.3)",
+            bytes.containsOid("2a864886f70d010c0103"),
+        )
+    }
+
+    @Test
+    fun keystore_loads_alias_and_private_key_with_default_pkcs12_provider() {
+        val ks = KeyStore.getInstance("PKCS12")
+        keystoreBytes().inputStream().use { ks.load(it, ModuleSigner.STORE_PASSWORD.toCharArray()) }
+        assertTrue("alias ${ModuleSigner.KEY_ALIAS} harus ada", ks.containsAlias(ModuleSigner.KEY_ALIAS))
+        val key = ks.getKey(ModuleSigner.KEY_ALIAS, ModuleSigner.STORE_PASSWORD.toCharArray())
+        assertTrue("harus PrivateKey, dapat: $key", key is PrivateKey)
+        assertNotNull(ks.getCertificate(ModuleSigner.KEY_ALIAS))
     }
 }
