@@ -293,3 +293,83 @@ pub extern "system" fn Java_com_tinker_app_TinkerNative_insertModuleUnsigned(
         )
     })
 }
+
+// ── Rev G.1 — Modbridge injector (Suntik SDK paksa) ─────────────────────────
+
+fn inject_string_arg(env: &mut JNIEnv, value: &JString, name: &str) -> Result<String, String> {
+    env.get_string(value).map(String::from).map_err(|err| {
+        crate::modbridge_injector::argument_error_json(&format!("argumen {name}: {err}"))
+    })
+}
+
+/// `TinkerNative.injectStubProvider(apkPath, label, providerDexPath): String`
+/// — Mode A (Stub Provider). Return JSON (lihat `modbridge_injector`).
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_injectStubProvider(
+    mut env: JNIEnv,
+    _class: JClass,
+    apk_path: JString,
+    label: JString,
+    provider_dex_path: JString,
+) -> jstring {
+    let context = "injectStubProvider";
+    let apk_path = match inject_string_arg(&mut env, &apk_path, "apkPath") {
+        Ok(t) => t,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let label = match inject_string_arg(&mut env, &label, "label") {
+        Ok(t) => t,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let provider_dex_path = match inject_string_arg(&mut env, &provider_dex_path, "providerDexPath") {
+        Ok(t) => t,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    guarded(&mut env, context, || {
+        crate::modbridge_injector::inject_stub_json(&apk_path, &label, &provider_dex_path)
+    })
+}
+
+/// `TinkerNative.injectLspatch(apkPath, moduleApkPath, rulesJsonPath,
+/// lspatchDir, providerDexPath): String` — Mode B (LSPatch Hook).
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_injectLspatch(
+    mut env: JNIEnv,
+    _class: JClass,
+    apk_path: JString,
+    module_apk_path: JString,
+    rules_json_path: JString,
+    lspatch_dir: JString,
+    provider_dex_path: JString,
+) -> jstring {
+    let context = "injectLspatch";
+    let apk_path = match inject_string_arg(&mut env, &apk_path, "apkPath") {
+        Ok(t) => t,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let module_apk_path = match inject_string_arg(&mut env, &module_apk_path, "moduleApkPath") {
+        Ok(t) => t,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let rules_json_path = match inject_string_arg(&mut env, &rules_json_path, "rulesJsonPath") {
+        Ok(t) => t,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let lspatch_dir = match inject_string_arg(&mut env, &lspatch_dir, "lspatchDir") {
+        Ok(t) => t,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let provider_dex_path = match inject_string_arg(&mut env, &provider_dex_path, "providerDexPath") {
+        Ok(t) => t,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    guarded(&mut env, context, || {
+        crate::modbridge_injector::inject_lspatch_json(
+            &apk_path,
+            &module_apk_path,
+            &rules_json_path,
+            &lspatch_dir,
+            &provider_dex_path,
+        )
+    })
+}

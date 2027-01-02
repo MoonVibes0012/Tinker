@@ -13,6 +13,7 @@ pub mod axml;
 pub mod dex;
 pub mod jni_bridge;
 pub mod log_parser;
+pub mod modbridge_injector;
 pub mod module_inserter;
 pub mod scaffold_gen;
 
