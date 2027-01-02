@@ -382,6 +382,60 @@ basis — daftar lengkap + hash lihat `RENCANA/2027-01-02-rev-g1-suntik-sdk.md`.
   diganti di tempat, schema rules, sign + verify + zipalign + unzip). Artifact
   `tinker-revG1-debug-apk`.
 
+## Catatan rev G.2.1 (Mode C Dex Patch + hotfix keystore PKCS12/BC)
+
+Basis: Rev G.1 head `2330784` (CI run 53265971055, 5/5 hijau). Rev G.2 + G.2.1 digabung di
+iterasi ini; daftar commit + hasil CI lihat `RENCANA/2027-01-02-rev-g2.1-dex-patch.md`.
+
+- **[sign] Keystore PKCS12**: `app/src/main/assets/signing/tinker-module-signer.p12`
+  di-regenerasi dengan PBE legacy 3DES (`openssl pkcs12 -certpbe PBE-SHA1-3DES -keypbe
+  PBE-SHA1-3DES -macalg sha1`) — tanpa OID PBES2 `1.2.840.113549.1.5.13`
+  (`2a864886f70d01050d`) maupun PBKDF2 `1.2.840.113549.1.5.12` (`2a864886f70d01050c`) —
+  karena provider "BC" Android 8.1 tidak punya SecretKeyFactory untuk OID itu (error HP:
+  `no such algorithm: 1.2.840.113549.1.5.12 for provider BC`). Kunci/sertifikat/alias/
+  password sama.
+  `ModuleSignerTest` +2 tes (`keystore_uses_legacy_pbe_without_pbes2_or_pbkdf2_oid`,
+  `keystore_loads_alias_and_private_key_with_default_pkcs12_provider`); CI `unit-test`:
+  cek OID ASN.1 + `keytool -list` + `tools/KeystoreCompatCheck.java` dengan bcprov 1.78.1.
+- **[rust] `dex_patch.rs`**: patch `method_return` (bool/int/long/float/String) di
+  `classes*.dex` → bytecode memanggil `TinkerHookRuntime.get<Type>("rule_N", default)`;
+  skip `no_code`/`has_try`/`unsupported_return_type`/`field_set_unsupported`/
+  `class_not_found`/`method_not_found`; rewrite DEX penuh (remap string/type/proto/field/
+  method id + operand instruksi + debug_info/annotation/encoded value/call site/method
+  handle; section data mengikuti map_list asli + alignment ART; SHA-1 + Adler32 dihitung
+  ulang). Fixture: `native/rust/tests/fixtures/dex_patch_{target,other,provider}.dex`.
+- **[rust] `modbridge_injector.rs`**: `inject_dex_patch`/`inject_dex_patch_json` +
+  `DexPatchSuccess` + `parse_dex_patch_rules` + `dex_patch_schema_json` (schema `mode:
+  "dex_patch"`, `hooks_active` = jumlah dipatch, toggle skip bertanda `stub:true` +
+  `skip_reason`); provider dex wajib memuat helper (`has_helper_class`); error
+  `dex_patch_failed`, `dex_checksum_recompute_failed`; target terintegrasi → ganti provider
+  di tempat; JNI `injectDexPatch`; `inject_cli dexpatch <apk> <label> <rules.json> <dex>`.
+- **[helper]** `native/inject-provider/.../TinkerHookRuntime.java` (getBoolean/getInt/
+  getLong/getFloat/getString → SharedPreferences `tinker_hook_config`, real-time; konteks via
+  `ActivityThread.currentApplication()`), ikut ke `modbridge_provider.dex`;
+  `tools/build-inject-assets.sh` memverifikasi kedua kelas ada di dex provider.
+- **[modmenu]** `InjectMode.DEX_PATCH("dex_patch")`; `InjectBridgeResult.DexPatchSuccess`;
+  `ModbridgeInjector.injectDexPatch`; `InjectSummary` + `rulesTotal/rulesPatched/
+  rulesSkipped/skippedReasons/patchedMethods/dexPatched`; `ModbridgeSchema.mode` +
+  label "Dex patch — N method aktif"; `InjectUiState.EditRules(mode)`; gate
+  `dexPatchSupported` (API 26+), `dexPatchExperimental` (28+), `dexPatchGateText`;
+  `dexPatchFieldSetWarning` + `dexPatchPreview`; dialog 3 opsi (A/B/C); `RulesEditorCard`
+  mode-aware; `InjectReadyCard` chip `Dex patch` + ringkasan method/rule/skip; label
+  signature jujur `signatureLabel(verifiedV1, verifiedV2, keyLabel)` → `signed ✓ (v1+v2)`
+  dst.; judul error `dex_patch_failed`/`dex_checksum_recompute_failed`.
+- **[ci]** `build-inject` cek helper di dex provider; `build-apk` langkah "Validasi Mode C —
+  Dex Patch end-to-end" (self-demo Tinker asli: rule_1 dipatch → dexdump -c + bytecode
+  `TinkerHookRuntime;.getInt`; rule_2 field_set skip + warning; provider diganti di tempat;
+  schema `dex_patch`; minSdk 26; apksigner/zipalign/unzip); artifact diganti nama
+  `tinker-revG2_1-debug-apk`.
+- **Gate lokal**: `cargo test` 143 (116 lib + 2 + 13 + 12; naik dari 127), clippy
+  `--all-targets -D warnings` bersih; `./gradlew --no-daemon testDebugUnitTest` 307
+  (naik dari 289), 0 gagal.
+- **Limitasi jujur**: Mode C tidak mendukung `field_set` (skip + warning di API 26–27;
+  self-demo `TinkerLog.verboseEnabled` dilewati — tidak ada method boolean setara), method
+  ber-try-catch/abstract/native dilewati, `double` tidak didukung, tidak ada LSPatch di
+  API < 28 (gate AppComponentFactory dipertahankan).
+
 ## Dokumen pendamping
 
 - `KNOWLEDGE_GRAPH.md` — peta komponen, edge, ADR, dan batas (snapshot 29 Des 2026).
