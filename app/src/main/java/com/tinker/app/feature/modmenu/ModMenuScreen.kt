@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.tinker.app.feature.modmenu
 
 import android.content.ActivityNotFoundException
@@ -18,6 +20,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -71,6 +75,7 @@ import com.tinker.app.core.ui.primitives.TCard
 import com.tinker.app.core.ui.primitives.TChip
 import com.tinker.app.core.ui.theme.Spacing
 import com.tinker.app.data.apk.ApkPicker
+import com.tinker.app.data.inject.InjectMode
 import com.tinker.app.modbridge.ModToggle
 import com.tinker.app.modbridge.ModToggleType
 import com.tinker.app.modbridge.ModValue
@@ -104,6 +109,18 @@ fun ModMenuScreen(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         viewModel.onNotificationPermissionResult(granted)
+    }
+    // Rev G.1: "Simpan APK (.apk)" via SAF (CreateDocument) — salin APK hasil suntik.
+    var pendingSavePath by remember { mutableStateOf<String?>(null) }
+    val saveApkLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ApkPicker.MIME_APK),
+    ) { uri ->
+        val path = pendingSavePath
+        pendingSavePath = null
+        if (uri != null && path != null) {
+            val ok = copyApkToUri(context, path, uri)
+            toast(context, if (ok) "APK hasil suntik tersimpan" else "Gagal menyimpan APK")
+        }
     }
 
     // Segarkan flag izin saat kembali dari Settings / dialog izin.
@@ -239,6 +256,7 @@ fun ModMenuScreen(
             onPickApk = { pickApkLauncher.launch(arrayOf(ApkPicker.MIME_APK)) },
             onCopySdk = viewModel::copySdk,
             onInstall = viewModel::requestInstall,
+            onOpenInject = viewModel::openInjectDialog,
         )
 
         when (val phase = state.phase) {
@@ -273,6 +291,65 @@ fun ModMenuScreen(
             }
 
             is ModMenuPhase.Picked -> {
+                // Rev G.1: alur Suntik SDK (paksa) — dialog mode / editor rules / hasil.
+                when (val inj = state.inject) {
+                    InjectUiState.Closed -> Unit
+                    InjectUiState.ChooseMode -> {
+                        Spacer(Modifier.height(Spacing.md))
+                        InjectModeDialog(
+                            lspatchSupported = state.lspatchSupported,
+                            gateText = state.lspatchGateText,
+                            onChoose = viewModel::chooseInjectMode,
+                            onDismiss = viewModel::closeInject,
+                        )
+                    }
+
+                    InjectUiState.EditRules -> {
+                        Spacer(Modifier.height(Spacing.md))
+                        RulesEditorCard(
+                            state = state,
+                            onAddRule = viewModel::addHookRule,
+                            onRemoveRule = viewModel::removeHookRule,
+                            onApplyPreset = viewModel::applySelfDemoPreset,
+                            onClear = viewModel::clearHookRules,
+                            onStart = viewModel::startLspatchInject,
+                            onBack = viewModel::backToModeChoice,
+                        )
+                    }
+
+                    is InjectUiState.Running -> {
+                        Spacer(Modifier.height(Spacing.md))
+                        InjectRunningCard(inj.mode)
+                    }
+
+                    is InjectUiState.InjectedReady -> {
+                        Spacer(Modifier.height(Spacing.md))
+                        InjectReadyCard(
+                            ready = inj,
+                            onSaveApk = {
+                                pendingSavePath = inj.signedPath
+                                val suggested = "${inj.summary.packageName}-${inj.mode.wire}-tinker.apk"
+                                runCatching { saveApkLauncher.launch(suggested) }
+                                    .onFailure {
+                                        pendingSavePath = null
+                                        toast(context, "Tidak bisa membuka dialog simpan")
+                                    }
+                            },
+                            onInstallApk = { openInstaller(context, inj.signedPath) },
+                            onClose = viewModel::closeInject,
+                        )
+                    }
+
+                    is InjectUiState.Failed -> {
+                        Spacer(Modifier.height(Spacing.md))
+                        InjectErrorCard(
+                            failed = inj,
+                            onRetry = viewModel::retryInject,
+                            onBackToRules = if (inj.mode == InjectMode.LSPATCH) viewModel::backToRulesEditor else null,
+                            onClose = viewModel::closeInject,
+                        )
+                    }
+                }
                 val schema = phase.target.schema
                 if (schema != null) {
                     Spacer(Modifier.height(Spacing.md))
@@ -331,6 +408,7 @@ private fun TargetCard(
     onPickApk: () -> Unit,
     onCopySdk: () -> Unit,
     onInstall: () -> Unit,
+    onOpenInject: () -> Unit,
 ) {
     TCard(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -339,7 +417,10 @@ private fun TargetCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(Spacing.xs))
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xxs),
+        ) {
             ModTargetTab.entries.forEach { tab ->
                 TChip(
                     text = tab.label,
@@ -422,10 +503,12 @@ private fun TargetCard(
                     val sig = target.signatureMatches
                     if (sig != null) {
                         Spacer(Modifier.height(Spacing.xxs))
-                        Text(
-                            text = if (sig) "Signature cocok dengan Tinker" else "Signature berbeda — apply mungkin ditolak",
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = if (sig) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                        StatusRow(
+                            text = if (sig) "Signature cocok dengan Tinker" else "APK ditandatangani kunci lain — apply bisa ditolak",
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            textColor = if (sig) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                            chipText = if (sig) ModMenuChips.SIGNATURE_MATCH else ModMenuChips.SIGNATURE_MISMATCH,
+                            chipSelected = sig,
                         )
                     }
                     if (target.bridgeStatus == ModBridgeStatus.NOT_INTEGRATED) {
@@ -437,12 +520,37 @@ private fun TargetCard(
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
-                        Spacer(Modifier.height(Spacing.xs))
-                        TButton(text = "Salin SDK", onClick = onCopySdk, variant = TButtonVariant.Ghost)
                     }
-                    if (target.bridgeStatus == ModBridgeStatus.APK_NO_SCHEMA) {
-                        Spacer(Modifier.height(Spacing.xs))
-                        TButton(text = "Salin SDK", onClick = onCopySdk, variant = TButtonVariant.Ghost)
+                    if (target.hasSplitApks && state.showsInjectAction) {
+                        Spacer(Modifier.height(Spacing.xxs))
+                        Text(
+                            text = "App bundle multi-APK: hanya base.apk yang disuntik — split APK lain tidak ikut.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
+                    val noSdk = target.bridgeStatus == ModBridgeStatus.NOT_INTEGRATED ||
+                        target.bridgeStatus == ModBridgeStatus.APK_NO_SCHEMA
+                    if (noSdk) {
+                        // Rev G.1: tombol utama "Suntik SDK (paksa)" + sekunder kecil "Salin SDK (manual)".
+                        val running = state.inject is InjectUiState.Running
+                        if (state.canOpenInjectDialog || running) {
+                            Spacer(Modifier.height(Spacing.sm))
+                            TButton(
+                                text = if (running) "Menyuntik SDK…" else "Suntik SDK (paksa)",
+                                onClick = onOpenInject,
+                                enabled = !running && state.canOpenInjectDialog,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Spacer(Modifier.height(Spacing.xxs))
+                        TextButton(onClick = onCopySdk) {
+                            Text(
+                                text = "Salin SDK (manual)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     if (target.bridgeStatus == ModBridgeStatus.PREVIEW_ONLY) {
                         Spacer(Modifier.height(Spacing.xs))
@@ -491,25 +599,27 @@ private fun InstalledRow(app: InstalledApp, selected: Boolean, onClick: () -> Un
         }
         if (app.packageName == "com.tinker.app") {
             Spacer(Modifier.width(Spacing.xs))
-            TChip(text = "Demo", selected = selected)
+            TChip(text = ModMenuChips.DEMO, selected = selected)
         }
     }
 }
 
+/**
+ * Baris status bridge di kartu Target (Rev G.1). Semua chip lewat [StatusRow]:
+ * teks `weight(1f)`, chip 1 baris utuh; ruang sempit → chip turun ke baris
+ * baru di bawah teks (fix "App/ly/ters/edi/a").
+ */
 @Composable
 private fun BridgeStatus(target: ModTarget) {
     when (target.bridgeStatus) {
         ModBridgeStatus.DETECTED -> {
             val n = target.schema?.toggles?.size ?: 0
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Modbridge terdeteksi — $n toggle",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.secondary,
-                )
-                Spacer(Modifier.width(Spacing.xs))
-                TChip(text = "Apply tersedia", selected = true)
-            }
+            StatusRow(
+                text = "Modbridge terdeteksi — $n toggle",
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                textColor = MaterialTheme.colorScheme.secondary,
+                chipText = ModMenuChips.detectedChip(target.schema),
+            )
         }
 
         ModBridgeStatus.NOT_INTEGRATED -> Text(
@@ -518,10 +628,12 @@ private fun BridgeStatus(target: ModTarget) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        ModBridgeStatus.PREVIEW_ONLY -> Text(
+        ModBridgeStatus.PREVIEW_ONLY -> StatusRow(
             text = "Preview: ${target.schema?.toggles?.size ?: 0} toggle (schema only — install dulu untuk apply)",
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.onSurface,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            textColor = MaterialTheme.colorScheme.onSurface,
+            chipText = ModMenuChips.PREVIEW_ONLY,
+            chipSelected = false,
         )
 
         ModBridgeStatus.APK_NO_SCHEMA -> Text(
@@ -552,7 +664,10 @@ private fun ModeCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(Spacing.xs))
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xxs),
+        ) {
             ModMode.entries.forEach { mode ->
                 TChip(
                     text = mode.label,
@@ -618,7 +733,10 @@ private fun ModeCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(Spacing.xs))
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xxs),
+                ) {
                     state.templates.forEach { template ->
                         TChip(
                             text = template.name,
@@ -843,7 +961,10 @@ private fun ToggleEditor(toggle: ModToggle, value: ModValue, onChange: (ModValue
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(Spacing.xxs))
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xxs),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xxs),
+                ) {
                     toggle.values.forEach { option ->
                         TChip(
                             text = option,
@@ -923,6 +1044,19 @@ private fun formatValue(value: ModValue): String = when (value) {
     is ModValue.IntValue -> value.value.toString()
     is ModValue.FloatValue -> String.format(Locale.US, "%.1f", value.value)
     is ModValue.EnumValue -> value.value
+}
+
+/** Salin APK hasil suntik ke URI dari SAF CreateDocument. true = berhasil. */
+private fun copyApkToUri(context: Context, sourcePath: String, uri: Uri): Boolean {
+    return try {
+        val source = File(sourcePath)
+        if (!source.isFile) return false
+        val out = context.contentResolver.openOutputStream(uri) ?: return false
+        out.use { dst -> source.inputStream().use { src -> src.copyTo(dst) } }
+        true
+    } catch (e: Exception) {
+        false
+    }
 }
 
 private fun toast(context: Context, text: String) {
