@@ -372,6 +372,7 @@ jobs:
           "$BT/zipalign" -c -P 16 -v 4 "$WORK/self-signed.apk" > /dev/null
           unzip -t "$WORK/self-signed.apk" > /dev/null
           echo "Self-demo Mode B (Tinker asli) OK: $UNSIGNED_S"
+          rm -f "$UNSIGNED_S"   # artifact hanya berisi app-debug.apk (signed)
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
