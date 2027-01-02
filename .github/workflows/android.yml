@@ -182,6 +182,10 @@ jobs:
             test -s "$f" || { echo "HILANG: $f"; exit 1; }
           done
           ls -la app/src/main/assets/lspatch app/src/main/assets/modbridge/inject
+          # Rev G.2: dex provider wajib memuat helper Mode C TinkerHookRuntime.
+          grep -aq "Lcom/tinker/modbridge/inject/InjectedModbridgeProvider;" app/src/main/assets/modbridge/inject/modbridge_provider.dex
+          grep -aq "Lcom/tinker/modbridge/inject/TinkerHookRuntime;" app/src/main/assets/modbridge/inject/modbridge_provider.dex
+          echo "provider dex memuat InjectedModbridgeProvider + TinkerHookRuntime OK"
 
       - name: Upload artifact aset injeksi
         uses: actions/upload-artifact@v4
@@ -390,9 +394,78 @@ jobs:
           echo "Self-demo Mode B (Tinker asli) OK: $UNSIGNED_S"
           rm -f "$UNSIGNED_S"   # artifact hanya berisi app-debug.apk (signed)
 
+      - name: Validasi Mode C — Dex Patch end-to-end (self-demo Tinker asli, API 26–27)
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}"
+          WORK="$(mktemp -d)"
+          CLI="native/rust/target/release/examples/inject_cli"
+          if [ ! -x "$CLI" ]; then
+            cargo build --release --example inject_cli --manifest-path native/rust/Cargo.toml
+          fi
+          test -x "$CLI"
+          DEX="app/src/main/assets/modbridge/inject/modbridge_provider.dex"
+          KS="app/src/main/assets/signing/tinker-module-signer.p12"
+          APK_REAL="$(ls app/build/outputs/apk/debug/*.apk | head -1)"
+          grep -aq "Lcom/tinker/modbridge/inject/TinkerHookRuntime;" "$DEX"
+
+          # Self-demo Tinker: rule_1 method_return (ModbridgeSelf.resolveFastLogMonoDp → 16) dipatch,
+          # rule_2 field_set (TinkerLog.verboseEnabled) di-skip + warning di API 26–27.
+          cat > "$WORK/selfrules-c.json" <<'JSON'
+          {"v":1,"module":"TinkerHookModule","rules":[{"id":"rule_1","kind":"method_return","class":"com.tinker.app.modbridge.ModbridgeSelf","member":"resolveFastLogMonoDp","value_type":"int","value":16,"label":"FastLog mono → 16dp"},{"id":"rule_2","kind":"field_set","class":"com.tinker.app.core.log.TinkerLog","member":"verboseEnabled","value_type":"bool","value":true,"label":"TinkerLog verbose → true"}]}
+          JSON
+          "$CLI" dexpatch "$APK_REAL" "Tinker" "$WORK/selfrules-c.json" "$DEX" > "$WORK/selfc.json"
+          cat "$WORK/selfc.json"
+          UNSIGNED_C="$(python3 - "$WORK/selfc.json" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          assert d["ok"] is True, d
+          assert d["mode"] == "dex_patch", d
+          assert d["package"] == "com.tinker.app", d
+          assert d["rules_total"] == 2 and d["rules_patched"] == 1 and d["rules_skipped"] == 1, d
+          assert d["skipped_reasons"] == ["rule_2: field_set_unsupported"], d
+          assert d["patched_methods"] == 1 and d["dex_patched"] == ["classes.dex"], d
+          assert d["dex_entry"] == "classes2.dex", d
+          assert d["toggles"] == 2, d
+          assert any("1 field_set rule tidak didukung di Mode C" in w for w in d["warnings"]), d["warnings"]
+          assert any("provider diganti" in w for w in d["warnings"]), d["warnings"]
+          compact = d["schema_json"].replace(" ", "")
+          assert '"mode":"dex_patch"' in compact and '"hooks_active":1' in compact, compact
+          assert '"stub":true' in compact and '"skip_reason":"field_set_unsupported"' in compact, compact
+          print(d["unsigned_path"])
+          PY
+          )"
+          LISTING_C="$(unzip -l "$UNSIGNED_C")"
+          echo "$LISTING_C" | grep -q " classes2.dex$" || { echo "classes2.dex (provider+helper) tidak ada"; exit 1; }
+          echo "$LISTING_C" | grep -q " lib/arm64-v8a/libtinker_native.so$" || { echo "libtinker_native.so hilang"; exit 1; }
+
+          # classes.dex hasil patch: checksum Adler32+SHA-1 valid (dexdump -c) + bytecode memanggil helper.
+          unzip -p "$UNSIGNED_C" classes.dex > "$WORK/patched-classes.dex"
+          "$BT/dexdump" -c "$WORK/patched-classes.dex" 2>&1 | grep -q "Checksum verified" || { echo "checksum DEX hasil patch tidak valid"; exit 1; }
+          "$BT/dexdump" -d "$WORK/patched-classes.dex" 2>/dev/null | grep -A20 "name          : 'resolveFastLogMonoDp'" | grep -q "TinkerHookRuntime;.getInt" || { echo "bytecode resolveFastLogMonoDp tidak memanggil TinkerHookRuntime.getInt"; exit 1; }
+          unzip -p "$UNSIGNED_C" classes2.dex > "$WORK/provider-helper.dex"
+          "$BT/dexdump" -c "$WORK/provider-helper.dex" 2>&1 | grep -q "Checksum verified"
+          "$BT/dexdump" "$WORK/provider-helper.dex" 2>/dev/null | grep -q "Class descriptor  : 'Lcom/tinker/modbridge/inject/TinkerHookRuntime;'" || { echo "helper TinkerHookRuntime tidak ada di classes2.dex"; exit 1; }
+
+          # Manifest: provider Modbridge asli diganti di tempat, schema mode dex_patch, minSdk tetap 26.
+          "$BT/aapt2" dump xmltree "$UNSIGNED_C" --file AndroidManifest.xml > "$WORK/selfc-manifest.txt"
+          "$BT/aapt2" dump xmltree "$APK_REAL" --file AndroidManifest.xml > "$WORK/orig-manifest.txt"
+          test "$(grep -c 'E: provider' "$WORK/selfc-manifest.txt")" = "$(grep -c 'E: provider' "$WORK/orig-manifest.txt")" || { echo "jumlah provider berubah (harus provider diganti di tempat)"; exit 1; }
+          grep -q "InjectedModbridgeProvider" "$WORK/selfc-manifest.txt"
+          test "$(grep -c 'modbridge.ModbridgeProvider' "$WORK/selfc-manifest.txt")" = "0" || { echo "provider asli masih terpasang"; exit 1; }
+          grep -q "dex_patch" "$WORK/selfc-manifest.txt"
+          grep -q "minSdkVersion(0x0101020c)=26" "$WORK/selfc-manifest.txt"
+
+          # Re-sign p12 Tinker (apksigner) + verifikasi penuh — jalur yang sama dengan ModuleSigner.
+          "$BT/apksigner" sign --ks "$KS" --ks-pass pass:tinker-module-debug --ks-key-alias tinker-module --key-pass pass:tinker-module-debug --out "$WORK/selfc-signed.apk" "$UNSIGNED_C"
+          "$BT/apksigner" verify --verbose "$WORK/selfc-signed.apk" | head -8
+          "$BT/zipalign" -c -P 16 -v 4 "$WORK/selfc-signed.apk" > /dev/null && echo "zipalign 16 KB OK"
+          unzip -t "$WORK/selfc-signed.apk" > /dev/null && echo "ZIP hasil bisa dibuka ulang OK"
+          echo "Self-demo Mode C (Tinker asli) OK: $UNSIGNED_C"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tinker-revG1-debug-apk
+          name: tinker-revG2_1-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
