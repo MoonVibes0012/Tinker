@@ -414,18 +414,28 @@ jobs:
           cat > "$WORK/selfrules-c.json" <<'JSON'
           {"v":1,"module":"TinkerHookModule","rules":[{"id":"rule_1","kind":"method_return","class":"com.tinker.app.modbridge.ModbridgeSelf","member":"resolveFastLogMonoDp","value_type":"int","value":16,"label":"FastLog mono → 16dp"},{"id":"rule_2","kind":"field_set","class":"com.tinker.app.core.log.TinkerLog","member":"verboseEnabled","value_type":"bool","value":true,"label":"TinkerLog verbose → true"}]}
           JSON
-          "$CLI" dexpatch "$APK_REAL" "Tinker" "$WORK/selfrules-c.json" "$DEX" > "$WORK/selfc.json"
+          if ! "$CLI" dexpatch "$APK_REAL" "Tinker" "$WORK/selfrules-c.json" "$DEX" > "$WORK/selfc.json"; then
+            echo "inject_cli dexpatch gagal (rc=$?):"
+            cat "$WORK/selfc.json" || true
+            exit 1
+          fi
           cat "$WORK/selfc.json"
-          UNSIGNED_C="$(python3 - "$WORK/selfc.json" <<'PY'
-          import json, sys
+          # Layout multi-dex APK nyata bisa berbeda antar build (app classes bukan selalu classes.dex,
+          # helper dex bukan selalu classes2.dex) → nama dex dibaca dari output JSON, bukan hardcode.
+          mapfile -t MODE_C_OUT < <(python3 - "$WORK/selfc.json" <<'PY'
+          import json, re, sys
           d = json.load(open(sys.argv[1]))
           assert d["ok"] is True, d
           assert d["mode"] == "dex_patch", d
           assert d["package"] == "com.tinker.app", d
           assert d["rules_total"] == 2 and d["rules_patched"] == 1 and d["rules_skipped"] == 1, d
           assert d["skipped_reasons"] == ["rule_2: field_set_unsupported"], d
-          assert d["patched_methods"] == 1 and d["dex_patched"] == ["classes.dex"], d
-          assert d["dex_entry"] == "classes2.dex", d
+          assert d["patched_methods"] == 1, d
+          patched = d["dex_patched"]
+          assert isinstance(patched, list) and len(patched) >= 1, d
+          assert all(re.fullmatch(r"classes\d*\.dex", x) for x in patched), d
+          assert re.fullmatch(r"classes\d*\.dex", d["dex_entry"]), d
+          assert d["dex_entry"] not in patched, d
           assert d["toggles"] == 2, d
           assert any("1 field_set rule tidak didukung di Mode C" in w for w in d["warnings"]), d["warnings"]
           assert any("provider diganti" in w for w in d["warnings"]), d["warnings"]
@@ -433,19 +443,26 @@ jobs:
           assert '"mode":"dex_patch"' in compact and '"hooks_active":1' in compact, compact
           assert '"stub":true' in compact and '"skip_reason":"field_set_unsupported"' in compact, compact
           print(d["unsigned_path"])
+          print(",".join(patched))
+          print(d["dex_entry"])
           PY
-          )"
+          )
+          UNSIGNED_C="${MODE_C_OUT[0]}"
+          PATCHED_DEX="${MODE_C_OUT[1]}"
+          HELPER_DEX="${MODE_C_OUT[2]}"
+          echo "Mode C: patched=$PATCHED_DEX helper=$HELPER_DEX"
           LISTING_C="$(unzip -l "$UNSIGNED_C")"
-          echo "$LISTING_C" | grep -q " classes2.dex$" || { echo "classes2.dex (provider+helper) tidak ada"; exit 1; }
+          echo "$LISTING_C" | grep -q " $HELPER_DEX$" || { echo "$HELPER_DEX (provider+helper) tidak ada"; exit 1; }
+          echo "$LISTING_C" | grep -q " $PATCHED_DEX$" || { echo "$PATCHED_DEX (hasil patch) tidak ada"; exit 1; }
           echo "$LISTING_C" | grep -q " lib/arm64-v8a/libtinker_native.so$" || { echo "libtinker_native.so hilang"; exit 1; }
 
-          # classes.dex hasil patch: checksum Adler32+SHA-1 valid (dexdump -c) + bytecode memanggil helper.
-          unzip -p "$UNSIGNED_C" classes.dex > "$WORK/patched-classes.dex"
+          # dex hasil patch: checksum Adler32+SHA-1 valid (dexdump -c) + bytecode memanggil helper.
+          unzip -p "$UNSIGNED_C" "$PATCHED_DEX" > "$WORK/patched-classes.dex"
           "$BT/dexdump" -c "$WORK/patched-classes.dex" 2>&1 | grep -q "Checksum verified" || { echo "checksum DEX hasil patch tidak valid"; exit 1; }
           "$BT/dexdump" -d "$WORK/patched-classes.dex" 2>/dev/null | grep -A20 "name          : 'resolveFastLogMonoDp'" | grep -q "TinkerHookRuntime;.getInt" || { echo "bytecode resolveFastLogMonoDp tidak memanggil TinkerHookRuntime.getInt"; exit 1; }
-          unzip -p "$UNSIGNED_C" classes2.dex > "$WORK/provider-helper.dex"
+          unzip -p "$UNSIGNED_C" "$HELPER_DEX" > "$WORK/provider-helper.dex"
           "$BT/dexdump" -c "$WORK/provider-helper.dex" 2>&1 | grep -q "Checksum verified"
-          "$BT/dexdump" "$WORK/provider-helper.dex" 2>/dev/null | grep -q "Class descriptor  : 'Lcom/tinker/modbridge/inject/TinkerHookRuntime;'" || { echo "helper TinkerHookRuntime tidak ada di classes2.dex"; exit 1; }
+          "$BT/dexdump" "$WORK/provider-helper.dex" 2>/dev/null | grep -q "Class descriptor  : 'Lcom/tinker/modbridge/inject/TinkerHookRuntime;'" || { echo "helper TinkerHookRuntime tidak ada di $HELPER_DEX"; exit 1; }
 
           # Manifest: provider Modbridge asli diganti di tempat, schema mode dex_patch, minSdk tetap 26.
           "$BT/aapt2" dump xmltree "$UNSIGNED_C" --file AndroidManifest.xml > "$WORK/selfc-manifest.txt"
