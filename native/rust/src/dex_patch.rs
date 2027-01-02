@@ -542,10 +542,15 @@ impl<'a> DexRaw<'a> {
         let dm = read_uleb(data, &mut pos)? as usize;
         let vm = read_uleb(data, &mut pos)? as usize;
         let mut cd = ClassData::default();
+        // encoded_field: diff diakumulasi terpisah untuk static_fields lalu
+        // instance_fields (masing-masing mulai dari 0). Rev G.2.1 fix:
+        // sebelumnya static+instance digabung dalam satu akumulator → index
+        // field instance bergeser melewati ukuran field_ids (field index ... di luar tabel).
+        let mut all_fields: Vec<(u32, u32)> = Vec::with_capacity(sf + inf);
         for _ in 0..(sf + inf) {
             let diff = read_uleb(data, &mut pos)?;
             let access = read_uleb(data, &mut pos)?;
-            cd.static_fields.push((diff, access));
+            all_fields.push((diff, access));
         }
         for _ in 0..dm {
             let diff = read_uleb(data, &mut pos)?;
@@ -559,16 +564,16 @@ impl<'a> DexRaw<'a> {
             let code_off = read_uleb(data, &mut pos)?;
             cd.virtual_methods.push(EncMethod { method_idx: diff, access, code_off });
         }
-        // `diff` → index absolut.
+        // `diff` → index absolut (akumulator reset di batas static/instance).
         let mut acc = 0u32;
-        for (d, _) in cd.static_fields.iter_mut() {
+        for (d, a) in all_fields.iter().take(sf) {
             acc = acc.wrapping_add(*d);
-            *d = acc;
+            cd.static_fields.push((acc, *a));
         }
         acc = 0;
-        for (d, _) in cd.instance_fields.iter_mut() {
+        for (d, a) in all_fields.iter().skip(sf) {
             acc = acc.wrapping_add(*d);
-            *d = acc;
+            cd.instance_fields.push((acc, *a));
         }
         acc = 0;
         for m in cd.direct_methods.iter_mut() {
@@ -856,7 +861,13 @@ fn opcode_format(op: u8) -> Fmt {
     use Fmt::*;
     match op {
         0x00 => F10x,
-        0x01..=0x09 => F12x,
+        // 0x01 move (12x) · 0x02 move/from16 (22x) · 0x03 move/16 (32x) —
+        // pola sama untuk move-wide (0x04–0x06) dan move-object (0x07–0x09).
+        // Rev G.2.1 fix: sebelumnya 0x01..=0x09 disamakan 12x (1 unit) →
+        // walker desync di method nyata yang memakai move/from16.
+        0x01 | 0x04 | 0x07 => F12x,
+        0x02 | 0x05 | 0x08 => F22x,
+        0x03 | 0x06 | 0x09 => F32x,
         0x0A..=0x0D => F11x,
         0x0E => F10x,
         0x0F..=0x11 => F11x,
@@ -2095,7 +2106,7 @@ fn parse_section_items(
                     for i in 0..insns_size {
                         ins.push(u16_at(data, off + 16 + i * 2)?);
                     }
-                    remap_insns(&mut ins, r)?;
+                    remap_insns(&mut ins, r).map_err(|e| malformed(format!("code_item @0x{off:x}: {e}")))?;
                     let tail = data[off + 16 + insns_size * 2..off + len].to_vec();
                     (
                         ItemKind::Code(CodeItemBuild {
@@ -2889,6 +2900,51 @@ mod tests {
             let nb = &before.strings[before.methods[mb.method_idx as usize].name as usize].units;
             let na = &after.strings[after.methods[ma.method_idx as usize].name as usize].units;
             assert_eq!(nb, na);
+        }
+    }
+    #[test]
+    fn class_data_field_diffs_reset_between_static_and_instance_fields() {
+        // class_data: 1 static field (diff 3 → idx 3), 2 instance field
+        // (diff 0 → idx 0, diff 1 → idx 1). Akumulator diff instance HARUS
+        // mulai dari 0, bukan lanjut dari static (regresi Rev G.2.1:
+        // field index instance bergeser melewati field_ids_size).
+        let bytes = [1u8, 2, 0, 0, 3, 0x08, 0, 0, 1, 0];
+        let raw = DexRaw {
+            data: &bytes,
+            magic: *b"dex\n035\0",
+            strings: vec![],
+            types: vec![],
+            protos: vec![],
+            fields: vec![],
+            methods: vec![],
+            class_defs: vec![],
+            map: vec![],
+        };
+        let cd = raw.parse_class_data_at(0).unwrap();
+        assert_eq!(cd.static_fields, vec![(3, 0x08)]);
+        assert_eq!(cd.instance_fields, vec![(0, 0), (1, 0)]);
+    }
+
+    #[test]
+    fn opcode_format_table_matches_dalvik_widths_for_move_family_and_key_ops() {
+        use super::{fmt_units, opcode_format};
+        // move family: 12x = 1 unit, 22x = 2 unit, 32x = 3 unit.
+        for (op, units) in [
+            (0x01u8, 1usize), (0x02, 2), (0x03, 3),
+            (0x04, 1), (0x05, 2), (0x06, 3),
+            (0x07, 1), (0x08, 2), (0x09, 3),
+        ] {
+            assert_eq!(fmt_units(opcode_format(op)), units, "opcode 0x{op:02x}");
+        }
+        // Opcode lain yang mudah salah lebar.
+        for (op, units) in [
+            (0x0eu8, 1usize), (0x12, 1), (0x13, 2), (0x14, 3), (0x15, 2), (0x16, 2), (0x17, 3), (0x18, 5), (0x19, 2),
+            (0x1a, 2), (0x1b, 3), (0x1c, 2), (0x1f, 2), (0x20, 2), (0x22, 2), (0x23, 2), (0x24, 3), (0x25, 3), (0x26, 3),
+            (0x28, 1), (0x29, 2), (0x2a, 3), (0x2b, 3), (0x2c, 3), (0x2d, 2), (0x32, 2), (0x38, 2),
+            (0x44, 2), (0x52, 2), (0x60, 2), (0x6e, 3), (0x74, 3), (0x7b, 1), (0x90, 2), (0xb0, 1), (0xd0, 2), (0xd8, 2),
+            (0xfa, 4), (0xfb, 4), (0xfc, 3), (0xfd, 3), (0xfe, 2), (0xff, 2),
+        ] {
+            assert_eq!(fmt_units(opcode_format(op)), units, "opcode 0x{op:02x}");
         }
     }
 }
