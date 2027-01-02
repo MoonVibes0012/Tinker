@@ -144,6 +144,8 @@ pub struct PatchReport {
     pub warnings: Vec<String>,
     pub patched_methods: usize,
     pub dex_patched: Vec<String>,
+    /// Outcome per rule (urutan sama dengan `rules`).
+    pub outcomes: Vec<RuleOutcome>,
 }
 
 /// Hasil patch satu berkas dex.
@@ -2443,7 +2445,13 @@ pub fn patch_dex_entries(
         let reason = oc.reason.clone().unwrap_or_else(|| "unknown".to_string());
         report.skipped_reasons.push(format!("{}: {}", oc.rule_id, reason));
         match reason.as_str() {
-            SKIP_FIELD_SET => field_set_count += 1,
+            SKIP_FIELD_SET => {
+                field_set_count += 1;
+                report.warnings.push(format!(
+                    "{}: field_set {}.{} tidak didukung Mode C (API 26–27) — dilewati; pakai LSPatch (API 28+) atau SDK manual.",
+                    oc.rule_id, rule.class_name, rule.member
+                ));
+            }
             SKIP_NO_CODE => report
                 .warnings
                 .push(format!("{}: method abstract/native (tanpa code) — dilewati.", oc.rule_id)),
@@ -2472,6 +2480,7 @@ pub fn patch_dex_entries(
             ),
         );
     }
+    report.outcomes = final_outcomes.into_iter().map(|o| o.expect("outcome terisi")).collect();
     Ok((out, report))
 }
 
@@ -2555,6 +2564,29 @@ fn adler32(data: &[u8]) -> u32 {
     (b << 16) | a
 }
 
+/// Verifikasi checksum DEX: Adler32 (bytes 8..12 atas bytes[12..]) dan
+/// SHA-1 signature (bytes 12..32 atas bytes[32..]) — dipakai injector untuk
+/// memastikan hasil patch konsisten sebelum ditulis ke APK.
+pub fn verify_dex_checksum(dex: &[u8]) -> bool {
+    if dex.len() < 0x70 || &dex[0..4] != b"dex\n" {
+        return false;
+    }
+    let stored_sum = u32::from_le_bytes([dex[8], dex[9], dex[10], dex[11]]);
+    let stored_sig = &dex[12..32];
+    adler32(&dex[12..]) == stored_sum && sha1(&dex[32..]).as_slice() == stored_sig
+}
+
+/// Apakah dex mendefinisikan class helper `TinkerHookRuntime`?
+pub fn has_helper_class(dex: &[u8]) -> bool {
+    match DexRaw::parse(dex) {
+        Ok(raw) => raw
+            .class_defs
+            .iter()
+            .any(|cd| raw.type_desc_is(cd.class_idx, HELPER_CLASS_DESC)),
+        Err(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2599,6 +2631,20 @@ mod tests {
             }
         }
         panic!("method {class_desc}.{name} tidak ditemukan");
+    }
+
+    #[test]
+    fn verify_checksum_detects_tampering_and_helper_class_lookup() {
+        assert!(verify_dex_checksum(TARGET_DEX));
+        let mut bad = TARGET_DEX.to_vec();
+        bad[100] ^= 0xFF;
+        assert!(!verify_dex_checksum(&bad), "byte diubah → checksum harus gagal");
+        assert!(!verify_dex_checksum(b"bukan dex"));
+        assert!(!has_helper_class(TARGET_DEX));
+        // Patch menambah referensi method helper, bukan definisi class → tetap false.
+        let out = patch_dex(TARGET_DEX, &[rule("rule_1", "com.example.target.Target", "answer", "int", json!(1))]).unwrap();
+        assert!(verify_dex_checksum(&out.bytes));
+        assert!(!has_helper_class(&out.bytes));
     }
 
     #[test]

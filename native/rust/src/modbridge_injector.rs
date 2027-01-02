@@ -147,6 +147,10 @@ pub const CODE_LSPATCH_ASSETS_MISSING: &str = "lspatch_assets_missing";
 pub const CODE_ZIP_WRITE_FAILED: &str = "zip_write_failed";
 pub const CODE_IO_ERROR: &str = "io_error";
 pub const CODE_INVALID_ARGUMENT: &str = "invalid_argument";
+/// Rev G.2 — Mode C (Dex Patch): patch bytecode gagal / tidak ada rule terpatch.
+pub const CODE_DEX_PATCH_FAILED: &str = "dex_patch_failed";
+/// Rev G.2 — Mode C: checksum SHA-1/Adler32 DEX hasil patch tidak valid.
+pub const CODE_DEX_CHECKSUM_FAILED: &str = "dex_checksum_recompute_failed";
 
 const MAX_SMALL_ENTRY: u64 = 16 * 1024 * 1024;
 const LSPATCH_ABIS: [&str; 4] = ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"];
@@ -260,6 +264,51 @@ impl LspatchSuccess {
             "provider_real": true,
             "android_min": LSPATCH_ANDROID_MIN,
             "dex_entry": self.dex_entry,
+            "input_bytes": self.input_bytes,
+            "output_bytes": self.output_bytes,
+            "warnings": self.warnings,
+        })
+        .to_string()
+    }
+}
+
+/// Rev G.2 — hasil Mode C "Dex Patch" (Android 8–8.1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DexPatchSuccess {
+    pub unsigned_path: String,
+    pub package: String,
+    pub authority: String,
+    pub rules_total: usize,
+    pub rules_patched: usize,
+    pub rules_skipped: usize,
+    pub skipped_reasons: Vec<String>,
+    pub patched_methods: usize,
+    pub dex_patched: Vec<String>,
+    pub dex_entry: String,
+    pub schema_json: String,
+    pub toggles: usize,
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+    pub warnings: Vec<String>,
+}
+
+impl DexPatchSuccess {
+    pub fn to_json(&self) -> String {
+        json!({
+            "ok": true,
+            "mode": crate::dex_patch::MODE_DEX_PATCH,
+            "unsigned_path": self.unsigned_path,
+            "package": self.package,
+            "authority": self.authority,
+            "rules_total": self.rules_total,
+            "rules_patched": self.rules_patched,
+            "rules_skipped": self.rules_skipped,
+            "skipped_reasons": self.skipped_reasons,
+            "patched_methods": self.patched_methods,
+            "dex_patched": self.dex_patched,
+            "dex_entry": self.dex_entry,
+            "toggles": self.toggles,
+            "schema_json": self.schema_json,
             "input_bytes": self.input_bytes,
             "output_bytes": self.output_bytes,
             "warnings": self.warnings,
@@ -1162,6 +1211,370 @@ pub fn inject_lspatch_json(
     }
 }
 
+// ── Mode C — Dex Patch (Android 8–8.1) ──────────────────────────────────────
+
+/// `rules.json` untuk Mode C: rule + label (untuk toggle schema).
+struct DexPatchRules {
+    rules: Vec<crate::dex_patch::PatchRule>,
+    labels: Vec<String>,
+}
+
+fn default_rule_label(class_name: &str, member: &str) -> String {
+    let simple = class_name.rsplit('.').next().unwrap_or(class_name);
+    let text = format!("{simple}.{member}");
+    if text.chars().count() <= 96 {
+        text
+    } else {
+        let mut t: String = text.chars().take(95).collect();
+        t.push('…');
+        t
+    }
+}
+
+fn truncate_label(text: &str) -> String {
+    if text.chars().count() <= 96 {
+        text.to_string()
+    } else {
+        let mut t: String = text.chars().take(95).collect();
+        t.push('…');
+        t
+    }
+}
+
+/// Parse + validasi `rules.json` untuk Mode C. Menerima `method_return` dan
+/// `field_set` (field_set tidak dipatch → skip + warning dari dex_patch).
+fn parse_dex_patch_rules(raw: &[u8]) -> Result<DexPatchRules, InjectError> {
+    let value: Value = serde_json::from_slice(raw)
+        .map_err(|e| InjectError::with_detail(CODE_RULES_INVALID, "rules.json bukan JSON valid.", e.to_string()))?;
+    let arr = value
+        .get("rules")
+        .and_then(|r| r.as_array())
+        .ok_or_else(|| InjectError::new(CODE_RULES_INVALID, "rules.json tidak punya array 'rules'."))?;
+    if arr.is_empty() {
+        return Err(InjectError::new(
+            CODE_RULES_INVALID,
+            "rules.json kosong — Mode C butuh minimal 1 rule hook.",
+        ));
+    }
+    if arr.len() > 16 {
+        return Err(InjectError::new(CODE_RULES_INVALID, "rules.json melebihi 16 rule."));
+    }
+    let mut rules = Vec::with_capacity(arr.len());
+    let mut labels = Vec::with_capacity(arr.len());
+    for (i, rule) in arr.iter().enumerate() {
+        let field = |k: &str| rule.get(k).and_then(|v| v.as_str()).map(|s| s.to_string());
+        let (Some(id), Some(kind), Some(class), Some(member), Some(value_type)) =
+            (field("id"), field("kind"), field("class"), field("member"), field("value_type"))
+        else {
+            return Err(InjectError::with_detail(
+                CODE_RULES_INVALID,
+                format!("Rule #{i} di rules.json tidak lengkap."),
+                format!("rule={rule}"),
+            ));
+        };
+        if id.is_empty() || class.is_empty() || member.is_empty() {
+            return Err(InjectError::with_detail(
+                CODE_RULES_INVALID,
+                format!("Rule #{i} di rules.json punya id/class/member kosong."),
+                format!("rule={rule}"),
+            ));
+        }
+        if kind != "method_return" && kind != "field_set" {
+            return Err(InjectError::with_detail(
+                CODE_RULES_INVALID,
+                format!("Rule #{i} punya kind tidak dikenal: {kind}"),
+                format!("rule={rule}"),
+            ));
+        }
+        if !matches!(value_type.as_str(), "bool" | "int" | "long" | "float" | "string") {
+            return Err(InjectError::with_detail(
+                CODE_RULES_INVALID,
+                format!("Rule #{i} punya value_type tidak dikenal: {value_type}"),
+                format!("rule={rule}"),
+            ));
+        }
+        let value_json = rule.get("value").cloned().unwrap_or(Value::Null);
+        if value_json.is_null() && kind == "method_return" {
+            return Err(InjectError::with_detail(
+                CODE_RULES_INVALID,
+                format!("Rule #{i} tidak punya nilai 'value'."),
+                format!("rule={rule}"),
+            ));
+        }
+        if value_type == "string" && kind == "method_return" {
+            let ok = value_json.as_str().is_some_and(|s| !s.is_empty());
+            if !ok {
+                return Err(InjectError::with_detail(
+                    CODE_RULES_INVALID,
+                    format!("Rule #{i}: nilai string harus string tidak kosong."),
+                    format!("rule={rule}"),
+                ));
+            }
+        }
+        let label = field("label").filter(|l| !l.trim().is_empty()).unwrap_or_else(|| default_rule_label(&class, &member));
+        rules.push(crate::dex_patch::PatchRule {
+            id,
+            kind,
+            class_name: class,
+            member,
+            value_type,
+            value: value_json,
+        });
+        labels.push(label);
+    }
+    Ok(DexPatchRules { rules, labels })
+}
+
+/// Schema Modbridge Mode C: toggle untuk rule yang dipatch, toggle "stub"
+/// (`stub: true`, `skip_reason`) untuk rule yang dilewati, plus `mode: dex_patch`.
+fn dex_patch_schema_json(label: &str, parsed: &DexPatchRules, outcomes: &[crate::dex_patch::RuleOutcome]) -> String {
+    let clean: String = {
+        let t = label.trim();
+        if t.is_empty() {
+            "Tinker".to_string()
+        } else {
+            t.chars().take(48).collect()
+        }
+    };
+    let mut toggles: Vec<Value> = Vec::with_capacity(parsed.rules.len());
+    let mut active = 0usize;
+    for (i, rule) in parsed.rules.iter().enumerate() {
+        let oc = outcomes.get(i);
+        let patched = oc.map(|o| o.patched).unwrap_or(false);
+        let reason = oc.and_then(|o| o.reason.clone());
+        let base = parsed.labels.get(i).cloned().unwrap_or_else(|| default_rule_label(&rule.class_name, &rule.member));
+        let label_text = if patched {
+            truncate_label(&base)
+        } else {
+            truncate_label(&format!("{base} (skip: {})", reason.clone().unwrap_or_else(|| "?".to_string())))
+        };
+        let mut t = serde_json::Map::new();
+        t.insert("id".to_string(), json!(rule.id));
+        t.insert("label".to_string(), json!(label_text));
+        match rule.value_type.as_str() {
+            "bool" => {
+                t.insert("type".to_string(), json!("bool"));
+                t.insert("default".to_string(), json!(rule.value.as_bool().unwrap_or(false)));
+            }
+            "int" | "long" => {
+                let def = rule
+                    .value
+                    .as_i64()
+                    .or_else(|| rule.value.as_f64().map(|f| f as i64))
+                    .unwrap_or(0)
+                    .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+                let lo = (def as i64 - 16).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+                let hi = (def as i64 + 16).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+                t.insert("type".to_string(), json!("int"));
+                t.insert("default".to_string(), json!(def));
+                t.insert("min".to_string(), json!(lo));
+                t.insert("max".to_string(), json!(hi));
+            }
+            "float" => {
+                let d = rule.value.as_f64().unwrap_or(0.0);
+                t.insert("type".to_string(), json!("float"));
+                t.insert("default".to_string(), json!(d));
+                t.insert("min".to_string(), json!(d - 1.0));
+                t.insert("max".to_string(), json!(d + 1.0));
+            }
+            _ => {
+                let s = rule.value.as_str().unwrap_or("").to_string();
+                t.insert("type".to_string(), json!("enum"));
+                t.insert("default".to_string(), json!(s));
+                t.insert("values".to_string(), json!([s]));
+            }
+        }
+        if patched {
+            active += 1;
+        } else {
+            t.insert("stub".to_string(), json!(true));
+            if let Some(r) = &reason {
+                t.insert("skip_reason".to_string(), json!(r));
+            }
+        }
+        toggles.push(Value::Object(t));
+    }
+    json!({
+        "v": 1,
+        "name": clean,
+        "injected": true,
+        "stubs": false,
+        "hooks_active": active,
+        "mode": crate::dex_patch::MODE_DEX_PATCH,
+        "toggles": toggles,
+    })
+    .to_string()
+}
+
+/// Mode C — "Dex Patch" (Android 8–8.1, API 26–27): patch bytecode
+/// `method_return` di `classes*.dex` target agar membaca toggle Modbridge
+/// secara real-time lewat helper `TinkerHookRuntime` (ada di dex provider).
+///
+/// `provider_dex_path` = `modbridge_provider.dex` (provider + helper) yang
+/// disuntik sebagai `classes(N+1).dex`. Target terintegrasi (Tinker sendiri)
+/// memakai jalur ganti provider+schema di tempat (seperti Mode B).
+pub fn inject_dex_patch(
+    apk_path: &Path,
+    label: &str,
+    rules_json_path: &Path,
+    provider_dex_path: &Path,
+) -> Result<DexPatchSuccess, InjectError> {
+    let (mut archive, input_bytes) = open_apk(apk_path)?;
+    let names = entry_names(&mut archive)?;
+    let prepared = prepare_manifest(&mut archive)?;
+    let provider_dex = read_required_file(provider_dex_path, "DEX provider + helper suntikan", CODE_DEX_INJECT_FAILED)?;
+    if provider_dex.len() < 8 || &provider_dex[0..4] != b"dex\n" {
+        return Err(InjectError::with_detail(
+            CODE_DEX_INJECT_FAILED,
+            "Berkas provider bukan DEX yang valid.",
+            format!("{} byte, magic bukan 'dex\\n'", provider_dex.len()),
+        ));
+    }
+    if !crate::dex_patch::has_helper_class(&provider_dex) {
+        return Err(InjectError::with_detail(
+            CODE_DEX_INJECT_FAILED,
+            "DEX provider tidak memuat helper TinkerHookRuntime (aset inject belum versi G.2).",
+            "helper_class_missing",
+        ));
+    }
+    let rules_raw = read_required_file(rules_json_path, "rules.json", CODE_RULES_INVALID)?;
+    let parsed = parse_dex_patch_rules(&rules_raw)?;
+
+    // Kumpulkan semua classes*.dex (multi-dex, urut indeks).
+    let mut dex_names: Vec<(u32, String)> = names
+        .iter()
+        .filter_map(|n| dex_index(n).map(|i| (i, n.clone())))
+        .collect();
+    dex_names.sort_by_key(|(i, _)| *i);
+    if dex_names.is_empty() {
+        return Err(InjectError::new(CODE_DEX_PATCH_FAILED, "APK tidak punya classes*.dex untuk dipatch."));
+    }
+    let mut entries: Vec<crate::dex_patch::DexEntry> = Vec::with_capacity(dex_names.len());
+    for (_, name) in &dex_names {
+        let bytes = read_small_entry(&mut archive, name)?.ok_or_else(|| {
+            invalid_archive(format!("Entry {name} hilang saat dibaca ulang."), "dex_missing")
+        })?;
+        entries.push((name.clone(), bytes));
+    }
+
+    let (patched_entries, report) = crate::dex_patch::patch_dex_entries(&entries, &parsed.rules).map_err(|e| {
+        InjectError::with_detail(CODE_DEX_PATCH_FAILED, "Patch bytecode DEX gagal.", e.to_string())
+    })?;
+    if report.rules_patched == 0 {
+        return Err(InjectError::with_detail(
+            CODE_DEX_PATCH_FAILED,
+            "Mode C tidak berhasil mem-patch satu method pun.",
+            format!("skipped={:?}; warnings={:?}", report.skipped_reasons, report.warnings),
+        ));
+    }
+    for (orig, (name, bytes)) in entries.iter().zip(patched_entries.iter()) {
+        if orig.1 != *bytes && !crate::dex_patch::verify_dex_checksum(bytes) {
+            return Err(InjectError::with_detail(
+                CODE_DEX_CHECKSUM_FAILED,
+                format!("Checksum DEX {name} tidak valid setelah patch."),
+                "sha1/adler32 mismatch",
+            ));
+        }
+    }
+
+    let schema_json = dex_patch_schema_json(label, &parsed, &report.outcomes);
+    let new_dex = next_dex_name(&names);
+    if names.iter().any(|n| n == &new_dex) {
+        return Err(InjectError::with_detail(
+            CODE_DEX_INJECT_FAILED,
+            format!("Entry {new_dex} sudah ada di APK."),
+            "dex_conflict",
+        ));
+    }
+
+    let mut warnings: Vec<String> = report.warnings.clone();
+    let mut doc = prepared.doc;
+    if let Some(int) = &prepared.integrated {
+        warnings.push(format!(
+            "Target sudah punya Modbridge SDK asli ({}): provider diganti provider suntikan + schema diganti schema rules Mode C (self-demo).",
+            int.provider_class
+        ));
+        replace_provider_and_schema(&mut doc, int.provider_idx, int.meta_idx, &schema_json);
+    } else {
+        add_provider_and_schema(&mut doc, prepared.application_idx, &prepared.authority, &schema_json);
+    }
+    if prepared.info.min_sdk.is_some_and(|m| m < 26) {
+        warnings.push(format!(
+            "minSdkVersion target {} < 26 — helper disuntik dengan target API 26, bisa gagal di perangkat lama.",
+            prepared.info.min_sdk.unwrap_or(0)
+        ));
+    }
+    let manifest_bytes = axml::serialize(&doc);
+
+    let parent = apk_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let ts = timestamp_millis();
+    let out_path = unique_output_path(parent, ts)?;
+    let out_file = File::create(&out_path).map_err(|e| io_err("Output APK tidak bisa dibuat.", format!("{out_path:?}: {e}")))?;
+    let mut writer = ZipWriter::new(out_file);
+
+    add_bytes(&mut writer, "AndroidManifest.xml", &manifest_bytes, CompressionMethod::Deflated, false)?;
+
+    let patched_map: std::collections::HashMap<&str, &Vec<u8>> =
+        patched_entries.iter().map(|(n, b)| (n.as_str(), b)).collect();
+    let mut stripped_sig = 0usize;
+    for (idx, name) in names.iter().enumerate() {
+        if name == "AndroidManifest.xml" || name == &new_dex {
+            continue;
+        }
+        if is_signature_entry(name) {
+            stripped_sig += 1;
+            continue;
+        }
+        if let Some(bytes) = patched_map.get(name.as_str()) {
+            let original = archive.by_name(name).map(|e| e.compression()).unwrap_or(CompressionMethod::Deflated);
+            if original == CompressionMethod::Stored {
+                add_bytes(&mut writer, name, bytes, CompressionMethod::Stored, true)?;
+            } else {
+                add_bytes(&mut writer, name, bytes, CompressionMethod::Deflated, false)?;
+            }
+            continue;
+        }
+        copy_entry(&mut archive, idx, &mut writer)?;
+    }
+    add_bytes(&mut writer, &new_dex, &provider_dex, CompressionMethod::Deflated, false)?;
+
+    let file = writer.finish().map_err(|e| zip_err("Gagal menyelesaikan arsip ZIP output.", e.to_string()))?;
+    let output_bytes = file
+        .metadata()
+        .map_err(|e| io_err("Metadata output gagal dibaca.", e.to_string()))?
+        .len();
+    drop(file);
+    normalize_alignment_extra(&out_path)?;
+    if stripped_sig == 0 {
+        warnings.push("APK input tidak punya signature v1 JAR — tidak ada yang dibuang.".to_string());
+    }
+
+    Ok(DexPatchSuccess {
+        unsigned_path: out_path.to_string_lossy().into_owned(),
+        package: prepared.info.package,
+        authority: prepared.authority,
+        rules_total: report.rules_total,
+        rules_patched: report.rules_patched,
+        rules_skipped: report.rules_skipped,
+        skipped_reasons: report.skipped_reasons.clone(),
+        patched_methods: report.patched_methods,
+        dex_patched: report.dex_patched.clone(),
+        dex_entry: new_dex,
+        toggles: parsed.rules.len(),
+        schema_json,
+        input_bytes,
+        output_bytes,
+        warnings,
+    })
+}
+
+pub fn inject_dex_patch_json(apk_path: &str, label: &str, rules_json_path: &str, provider_dex_path: &str) -> String {
+    match inject_dex_patch(Path::new(apk_path), label, Path::new(rules_json_path), Path::new(provider_dex_path)) {
+        Ok(s) => s.to_json(),
+        Err(e) => error_json(&e),
+    }
+}
+
 // ── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1958,6 +2371,241 @@ mod tests {
         let bytes = fs::read(&p).unwrap();
         let mut z = ZipArchive::new(Cursor::new(bytes)).unwrap();
         assert!(z.by_name("classes.dex").is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ── Rev G.2 — Mode C (Dex Patch) ────────────────────────────────────────
+
+    const DEX_TARGET: &[u8] = include_bytes!("../tests/fixtures/dex_patch_target.dex");
+    const DEX_OTHER: &[u8] = include_bytes!("../tests/fixtures/dex_patch_other.dex");
+    const DEX_PROVIDER: &[u8] = include_bytes!("../tests/fixtures/dex_patch_provider.dex");
+
+    fn dexpatch_rules_json() -> Vec<u8> {
+        json!({
+            "v": 1,
+            "module": "TinkerHookModule",
+            "rules": [
+                {"id": "rule_1", "kind": "method_return", "class": "com.example.target.Target", "member": "answer",
+                 "value_type": "int", "value": 16, "label": "Target.answer → 16"},
+                {"id": "rule_2", "kind": "field_set", "class": "com.example.target.Target", "member": "flag",
+                 "value_type": "bool", "value": true, "label": "Target.flag = true"}
+            ],
+            "schema": {"v": 1, "name": "x", "toggles": []}
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    fn dexpatch_fixture(tag: &str, doc: &Document, dex_entries: &[(&str, &[u8])]) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+        let dir = tmpdir(tag);
+        let apk = dir.join("target.apk");
+        let manifest = axml::serialize(doc);
+        let mut entries: Vec<(String, Vec<u8>, CompressionMethod)> = vec![
+            ("AndroidManifest.xml".into(), manifest, CompressionMethod::Deflated),
+            ("resources.arsc".into(), b"ARSC-fixture".to_vec(), CompressionMethod::Stored),
+            ("META-INF/MANIFEST.MF".into(), b"Manifest-Version: 1.0\n".to_vec(), CompressionMethod::Deflated),
+            ("META-INF/CERT.RSA".into(), b"SIG".to_vec(), CompressionMethod::Deflated),
+            ("lib/arm64-v8a/libdemo.so".into(), b"\x7fELF-arm64".to_vec(), CompressionMethod::Stored),
+        ];
+        for (name, bytes) in dex_entries {
+            entries.push((name.to_string(), bytes.to_vec(), CompressionMethod::Deflated));
+        }
+        let f = File::create(&apk).unwrap();
+        let mut w = ZipWriter::new(f);
+        for (name, bytes, method) in entries {
+            let opts = SimpleFileOptions::default().compression_method(method);
+            w.start_file(name, opts).unwrap();
+            w.write_all(&bytes).unwrap();
+        }
+        w.finish().unwrap();
+        let rules = dir.join("rules.json");
+        fs::write(&rules, dexpatch_rules_json()).unwrap();
+        let provider = dir.join("provider.dex");
+        fs::write(&provider, DEX_PROVIDER).unwrap();
+        (dir, apk, rules, provider)
+    }
+
+    #[test]
+    fn dexpatch_mode_c_patches_dex_injects_provider_helper_and_schema() {
+        let (dir, apk, rules, provider) =
+            dexpatch_fixture("dexp-ok", &manifest_doc("com.example.demo", true), &[("classes.dex", DEX_TARGET)]);
+        let ok = inject_dex_patch(&apk, "Demo", &rules, &provider).expect("Mode C harus berhasil");
+        assert_eq!(ok.package, "com.example.demo");
+        assert_eq!(ok.authority, "com.example.demo.tinker.modbridge");
+        assert_eq!(ok.rules_total, 2);
+        assert_eq!(ok.rules_patched, 1);
+        assert_eq!(ok.rules_skipped, 1);
+        assert_eq!(ok.patched_methods, 1);
+        assert_eq!(ok.dex_patched, vec!["classes.dex".to_string()]);
+        assert_eq!(ok.dex_entry, "classes2.dex");
+        assert_eq!(ok.toggles, 2);
+        assert_eq!(ok.skipped_reasons, vec!["rule_2: field_set_unsupported".to_string()]);
+        assert!(ok.warnings[0].contains("1 field_set rule tidak didukung di Mode C (API 26–27)"), "warnings: {:?}", ok.warnings);
+        assert!(ok.warnings.iter().any(|w| w.contains("rule_2") && w.contains("field_set")));
+        assert!(!ok.warnings.iter().any(|w| w.contains("signature v1 JAR")), "fixture punya signature v1 → tidak ada warning itu");
+
+        let out = PathBuf::from(&ok.unsigned_path);
+        let names = read_zip_names(&out);
+        assert!(names.contains(&"classes2.dex".to_string()));
+        assert!(!names.contains(&"META-INF/CERT.RSA".to_string()));
+        assert!(!names.contains(&"META-INF/MANIFEST.MF".to_string()));
+        assert!(names.contains(&"lib/arm64-v8a/libdemo.so".to_string()));
+
+        let patched = read_zip_entry(&out, "classes.dex").unwrap();
+        assert_ne!(patched, DEX_TARGET.to_vec());
+        assert!(crate::dex_patch::verify_dex_checksum(&patched), "checksum DEX hasil patch harus valid");
+        assert_eq!(read_zip_entry(&out, "classes2.dex").unwrap(), DEX_PROVIDER.to_vec());
+
+        // .so tetap STORED (16 KB aligned oleh copy_entry/add_bytes).
+        let (method, _) = read_zip_stored(&out, "lib/arm64-v8a/libdemo.so");
+        assert_eq!(method, CompressionMethod::Stored);
+
+        let doc = axml::parse(&read_zip_entry(&out, "AndroidManifest.xml").unwrap()).unwrap();
+        let info = axml::inspect(&doc).unwrap();
+        assert_eq!(info.provider_authorities, vec!["com.example.demo.tinker.modbridge".to_string()]);
+        let app = doc.find_start("application").unwrap();
+        let provider_node = doc.children_of(app).into_iter().find(|(_, _, n)| n == "provider").unwrap();
+        assert_eq!(doc.attr_str(provider_node.0, Some(ANDROID_NS), "name").as_deref(), Some(PROVIDER_CLASS));
+        let meta = doc
+            .children_of(app)
+            .into_iter()
+            .find(|(s, _, n)| n == "meta-data" && doc.attr_str(*s, Some(ANDROID_NS), "name").as_deref() == Some(META_DATA_SCHEMA))
+            .unwrap();
+        let schema_raw = doc.attr_str(meta.0, Some(ANDROID_NS), "value").unwrap();
+        assert_eq!(schema_raw, ok.schema_json);
+        let schema: Value = serde_json::from_str(&schema_raw).unwrap();
+        assert_eq!(schema["mode"], "dex_patch");
+        assert_eq!(schema["injected"], true);
+        assert_eq!(schema["stubs"], false);
+        assert_eq!(schema["hooks_active"], 1);
+        let toggles = schema["toggles"].as_array().unwrap();
+        assert_eq!(toggles.len(), 2);
+        assert_eq!(toggles[0]["id"], "rule_1");
+        assert_eq!(toggles[0]["type"], "int");
+        assert_eq!(toggles[0]["default"], 16);
+        assert_eq!(toggles[0]["min"], 0);
+        assert_eq!(toggles[0]["max"], 32);
+        assert!(toggles[0].get("stub").is_none(), "rule terpatch bukan stub");
+        assert_eq!(toggles[1]["id"], "rule_2");
+        assert_eq!(toggles[1]["type"], "bool");
+        assert_eq!(toggles[1]["stub"], true);
+        assert_eq!(toggles[1]["skip_reason"], "field_set_unsupported");
+        assert!(toggles[1]["label"].as_str().unwrap().contains("skip: field_set_unsupported"));
+
+        // JSON report sesuai kontrak.
+        let report: Value = serde_json::from_str(&ok.to_json()).unwrap();
+        assert_eq!(report["ok"], true);
+        assert_eq!(report["mode"], "dex_patch");
+        assert_eq!(report["rules_total"], 2);
+        assert_eq!(report["rules_patched"], 1);
+        assert_eq!(report["rules_skipped"], 1);
+        assert_eq!(report["skipped_reasons"][0], "rule_2: field_set_unsupported");
+        assert!(report["warnings"].is_array());
+        assert_eq!(report["dex_entry"], "classes2.dex");
+        assert_eq!(report["unsigned_path"], ok.unsigned_path);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dexpatch_mode_c_replaces_provider_on_integrated_target_self_demo() {
+        let (dir, apk, rules, provider) =
+            dexpatch_fixture("dexp-integrated", &integrated_manifest_doc(), &[("classes.dex", DEX_TARGET)]);
+        let ok = inject_dex_patch(&apk, "Tinker", &rules, &provider).expect("self-demo Mode C harus jalan");
+        assert_eq!(ok.package, "com.tinker.app");
+        assert_eq!(ok.rules_patched, 1);
+        assert!(ok.warnings.iter().any(|w| w.contains("provider diganti")), "warnings: {:?}", ok.warnings);
+        let out = PathBuf::from(&ok.unsigned_path);
+        let doc = axml::parse(&read_zip_entry(&out, "AndroidManifest.xml").unwrap()).unwrap();
+        let info = axml::inspect(&doc).unwrap();
+        assert_eq!(info.provider_authorities, vec!["com.tinker.app.tinker.modbridge".to_string()], "provider tidak boleh dobel");
+        let app = doc.find_start("application").unwrap();
+        let providers: Vec<_> = doc.children_of(app).into_iter().filter(|(_, _, n)| n == "provider").collect();
+        assert_eq!(providers.len(), 1);
+        assert_eq!(doc.attr_str(providers[0].0, Some(ANDROID_NS), "name").as_deref(), Some(PROVIDER_CLASS));
+        assert!(doc.attr(providers[0].0, Some(ANDROID_NS), "permission").is_none());
+        let metas: Vec<_> = doc
+            .children_of(app)
+            .into_iter()
+            .filter(|(s, _, n)| n == "meta-data" && doc.attr_str(*s, Some(ANDROID_NS), "name").as_deref() == Some(META_DATA_SCHEMA))
+            .collect();
+        assert_eq!(metas.len(), 1);
+        let schema: Value = serde_json::from_str(&doc.attr_str(metas[0].0, Some(ANDROID_NS), "value").unwrap()).unwrap();
+        assert_eq!(schema["mode"], "dex_patch");
+        // Mode C tidak menaikkan minSdk (beda dengan Mode B).
+        assert_eq!(info.min_sdk, Some(26));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dexpatch_mode_c_multidex_patches_class_in_second_dex() {
+        let (dir, apk, rules, provider) = dexpatch_fixture(
+            "dexp-multidex",
+            &manifest_doc("com.example.demo", true),
+            &[("classes.dex", DEX_OTHER), ("classes2.dex", DEX_TARGET)],
+        );
+        let ok = inject_dex_patch(&apk, "Demo", &rules, &provider).unwrap();
+        assert_eq!(ok.rules_patched, 1);
+        assert_eq!(ok.dex_patched, vec!["classes2.dex".to_string()]);
+        assert_eq!(ok.dex_entry, "classes3.dex");
+        let out = PathBuf::from(&ok.unsigned_path);
+        assert_eq!(read_zip_entry(&out, "classes.dex").unwrap(), DEX_OTHER.to_vec(), "dex tanpa class target tidak berubah");
+        let patched = read_zip_entry(&out, "classes2.dex").unwrap();
+        assert_ne!(patched, DEX_TARGET.to_vec());
+        assert!(crate::dex_patch::verify_dex_checksum(&patched));
+        assert_eq!(read_zip_entry(&out, "classes3.dex").unwrap(), DEX_PROVIDER.to_vec());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dexpatch_mode_c_rejects_invalid_rules_and_missing_helper_and_all_skipped() {
+        let (dir, apk, rules, provider) =
+            dexpatch_fixture("dexp-err", &manifest_doc("com.example.demo", true), &[("classes.dex", DEX_TARGET)]);
+
+        // rules kosong → rules_invalid
+        fs::write(&rules, b"{\"rules\":[]}").unwrap();
+        let e = inject_dex_patch(&apk, "Demo", &rules, &provider).unwrap_err();
+        assert_eq!(e.code, CODE_RULES_INVALID);
+
+        // rules tidak valid JSON → rules_invalid
+        fs::write(&rules, b"bukan json").unwrap();
+        let e = inject_dex_patch(&apk, "Demo", &rules, &provider).unwrap_err();
+        assert_eq!(e.code, CODE_RULES_INVALID);
+
+        // provider dex tanpa helper class → dex_inject_failed
+        fs::write(&rules, dexpatch_rules_json()).unwrap();
+        let no_helper = dir.join("nohelper.dex");
+        fs::write(&no_helper, DEX_TARGET).unwrap();
+        let e = inject_dex_patch(&apk, "Demo", &rules, &no_helper).unwrap_err();
+        assert_eq!(e.code, CODE_DEX_INJECT_FAILED);
+        assert!(e.detail.as_deref().unwrap_or("").contains("helper_class_missing"));
+
+        // semua rule di-skip (class tidak ada) → dex_patch_failed
+        fs::write(&rules, json!({"rules": [{"id": "rule_1", "kind": "method_return", "class": "com.tidak.Ada", "member": "x", "value_type": "int", "value": 1}]}).to_string()).unwrap();
+        let e = inject_dex_patch(&apk, "Demo", &rules, &provider).unwrap_err();
+        assert_eq!(e.code, CODE_DEX_PATCH_FAILED);
+        assert!(e.detail.as_deref().unwrap_or("").contains("class_not_found"));
+
+        // tidak ada classes*.dex → dex_patch_failed
+        let (dir2, apk2, rules2, provider2) = dexpatch_fixture("dexp-nodex", &manifest_doc("com.example.demo", true), &[]);
+        fs::write(&rules2, dexpatch_rules_json()).unwrap();
+        let e = inject_dex_patch(&apk2, "Demo", &rules2, &provider2).unwrap_err();
+        assert_eq!(e.code, CODE_DEX_PATCH_FAILED);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn dexpatch_mode_c_json_error_contract_and_self_target_stub_still_refused() {
+        let out = inject_dex_patch_json("/tidak/ada.apk", "X", "/tidak/ada.json", "/tidak/ada.dex");
+        let e: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(e["ok"], false);
+        assert_eq!(e["code"], CODE_IO_ERROR);
+
+        // Mode A tetap menolak target terintegrasi (tidak berubah oleh Rev G.2).
+        let (dir, apk, _rules, _provider) = dexpatch_fixture("dexp-stub-refuse", &integrated_manifest_doc(), &[("classes.dex", DEX_TARGET)]);
+        let dex = dir.join("provider.dex");
+        let e = inject_stub(&apk, "X", &dex).unwrap_err();
+        assert_eq!(e.code, CODE_AUTHORITY_CONFLICT);
         let _ = fs::remove_dir_all(&dir);
     }
 }

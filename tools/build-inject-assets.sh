@@ -9,6 +9,9 @@
 #      → app/src/main/assets/lspatch/...
 #   2. Provider Modbridge suntikan (Java murni) — javac + d8 (target API 26):
 #        native/inject-provider/.../InjectedModbridgeProvider.java
+#        native/inject-provider/.../TinkerHookRuntime.java  (Rev G.2 — helper Mode C:
+#          getBoolean/getInt/getLong/getFloat/getString membaca SharedPreferences
+#          `tinker_hook_config` tiap invocation, dipanggil bytecode hasil Dex Patch)
 #      → app/src/main/assets/modbridge/inject/modbridge_provider.dex
 #   3. Modul hook LSPatch TinkerHookModule — javac (stub Xposed API compile-only)
 #      + d8 + aapt2 link:
@@ -103,6 +106,14 @@ echo "-- d8 provider (min-api 26)"
 "$BT/d8" --min-api 26 --lib "$ANDROID_JAR" --output "$PROV_DEX" \
   $(find "$PROV_CLASSES" -name '*.class')
 cp "$PROV_DEX/classes.dex" "$INJECT_OUT/modbridge_provider.dex"
+# Rev G.2: pastikan dex provider memuat provider + helper TinkerHookRuntime (dipakai Mode C).
+for cls in "Lcom/tinker/modbridge/inject/InjectedModbridgeProvider;" "Lcom/tinker/modbridge/inject/TinkerHookRuntime;"; do
+  if ! grep -aqF "$cls" "$INJECT_OUT/modbridge_provider.dex"; then
+    echo "ERROR: $cls tidak ada di modbridge_provider.dex (helper Mode C wajib ada)" >&2
+    exit 1
+  fi
+done
+echo "-- provider dex memuat InjectedModbridgeProvider + TinkerHookRuntime"
 
 # ── 3. Modul hook LSPatch → tinker_hook_module.apk (+ .dex) ────────────────
 STUB_CLASSES="$BUILD/module-stubs"

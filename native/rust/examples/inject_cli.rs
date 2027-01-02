@@ -4,6 +4,7 @@
 //!
 //!   inject_cli stub    <apk> <label> <provider.dex>
 //!   inject_cli lspatch <apk> <module.apk> <rules.json> <lspatchDir> <provider.dex>
+//!   inject_cli dexpatch <apk> <label> <rules.json> <provider.dex>   (Rev G.2 — Mode C)
 //!
 //! Mencetak JSON hasil injeksi (kontrak sama dengan JNI) ke stdout.
 
@@ -19,9 +20,12 @@ fn main() -> ExitCode {
         Some("lspatch") if args.len() == 7 => tinker_native::modbridge_injector::inject_lspatch_json(
             &args[2], &args[3], &args[4], &args[5], &args[6],
         ),
+        Some("dexpatch") if args.len() == 6 => tinker_native::modbridge_injector::inject_dex_patch_json(
+            &args[2], &args[3], &args[4], &args[5],
+        ),
         _ => {
             eprintln!(
-                "pemakaian:\n  inject_cli stub <apk> <label> <provider.dex>\n  inject_cli lspatch <apk> <module.apk> <rules.json> <lspatchDir> <provider.dex>"
+                "pemakaian:\n  inject_cli stub <apk> <label> <provider.dex>\n  inject_cli lspatch <apk> <module.apk> <rules.json> <lspatchDir> <provider.dex>\n  inject_cli dexpatch <apk> <label> <rules.json> <provider.dex>"
             );
             return ExitCode::from(2);
         }

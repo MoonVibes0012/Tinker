@@ -373,3 +373,36 @@ pub extern "system" fn Java_com_tinker_app_TinkerNative_injectLspatch(
         )
     })
 }
+
+/// `TinkerNative.injectDexPatch(apkPath, label, rulesJsonPath, providerDexPath): String`
+/// — Mode C (Dex Patch, Android 8–8.1). Return JSON (lihat `modbridge_injector`).
+#[no_mangle]
+pub extern "system" fn Java_com_tinker_app_TinkerNative_injectDexPatch(
+    mut env: JNIEnv,
+    _class: JClass,
+    apk_path: JString,
+    label: JString,
+    rules_json_path: JString,
+    provider_dex_path: JString,
+) -> jstring {
+    let context = "injectDexPatch";
+    let apk_path = match inject_string_arg(&mut env, &apk_path, "apkPath") {
+        Ok(t) => t,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let label = match inject_string_arg(&mut env, &label, "label") {
+        Ok(t) => t,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let rules_json_path = match inject_string_arg(&mut env, &rules_json_path, "rulesJsonPath") {
+        Ok(t) => t,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    let provider_dex_path = match inject_string_arg(&mut env, &provider_dex_path, "providerDexPath") {
+        Ok(t) => t,
+        Err(json) => return emit_json(&mut env, json),
+    };
+    guarded(&mut env, context, || {
+        crate::modbridge_injector::inject_dex_patch_json(&apk_path, &label, &rules_json_path, &provider_dex_path)
+    })
+}
