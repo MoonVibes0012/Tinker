@@ -6,8 +6,10 @@
 //! bisa mengembalikan detail ke UI (tanpa perlu `adb logcat`).
 //! rev C: `log_parser` (FastLog).
 //! rev F: `module_inserter` (Submodul Rust — sisip `.so` + metadata ke APK).
+//! rev G.1: `axml` + `modbridge_injector` (Suntik SDK paksa — Mode A stub, Mode B LSPatch).
 
 pub mod apk_analyzer;
+pub mod axml;
 pub mod dex;
 pub mod jni_bridge;
 pub mod log_parser;
