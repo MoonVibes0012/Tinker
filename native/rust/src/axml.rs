@@ -725,6 +725,17 @@ impl Document {
         true
     }
 
+    /// Hapus atribut (ns+name) dari elemen; `true` bila ada yang dihapus.
+    /// Dipakai Mode B saat mengganti provider target terintegrasi.
+    pub fn remove_attr(&mut self, start: usize, ns: Option<&str>, name: &str) -> bool {
+        let Some(Node::StartElement { attrs, .. }) = self.nodes.get_mut(start) else {
+            return false;
+        };
+        let before = attrs.len();
+        attrs.retain(|a| !(a.name == name && a.ns.as_deref() == ns));
+        attrs.len() != before
+    }
+
     /// Sisipkan elemen kosong (`<name .../>`) sebagai anak terakhir `parent`.
     pub fn add_child(&mut self, parent: usize, name: &str, attrs: Vec<Attr>, line: u32) -> Option<usize> {
         let end = self.matching_end(parent)?;
@@ -969,6 +980,27 @@ mod tests {
         // Anak activity masih ada & provider berada di dalam application.
         let children: Vec<String> = parsed.children_of(app2).into_iter().map(|(_, _, n)| n).collect();
         assert_eq!(children, vec!["activity", "provider", "meta-data"]);
+    }
+
+    #[test]
+    fn remove_attr_and_set_attr_replace_existing_value() {
+        let mut doc = sample_manifest();
+        let app = doc.find_start("application").unwrap();
+        assert!(doc.remove_attr(app, Some(ANDROID_NS), "debuggable"));
+        assert!(!doc.remove_attr(app, Some(ANDROID_NS), "debuggable"), "hapus kedua kali = false");
+        assert!(doc.attr(app, Some(ANDROID_NS), "debuggable").is_none());
+        // Atribut lain tidak ikut hilang.
+        assert_eq!(doc.attr_str(app, Some(ANDROID_NS), "name").as_deref(), Some("com.example.demo.DemoApp"));
+        assert!(doc.set_attr(app, Some(ANDROID_NS), "name", AttrValue::Str("com.tinker.modbridge.inject.InjectedModbridgeProvider".into())));
+        let bytes = serialize(&doc);
+        let parsed = parse(&bytes).expect("hasil edit harus tetap valid");
+        let app2 = parsed.find_start("application").unwrap();
+        assert!(parsed.attr(app2, Some(ANDROID_NS), "debuggable").is_none());
+        assert_eq!(
+            parsed.attr_str(app2, Some(ANDROID_NS), "name").as_deref(),
+            Some("com.tinker.modbridge.inject.InjectedModbridgeProvider")
+        );
+        assert!(!doc.remove_attr(9999, Some(ANDROID_NS), "name"), "indeks bukan StartElement = false");
     }
 
     #[test]

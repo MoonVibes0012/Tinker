@@ -46,6 +46,68 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use crate::axml::{self, AttrValue, Document};
 
 pub const ALIGN_BYTES: u16 = 16 * 1024;
+/// Header ID extra field padding ala `zipalign` Android.
+pub const ZIPALIGN_PAD_ID: u16 = 0xD935;
+/// Header ID padding yang ditulis zip-rs lewat `with_alignment` (tidak dikenal apksig).
+const ZIP_RS_PAD_ID: u16 = 0xa11e;
+
+/// zip-rs menulis padding alignment entry STORED dengan header 0xa11e. apksig
+/// hanya mengenal 0xD935 (format zipalign) dan memotong 0xa11e saat re-sign
+/// (extra field jadi rusak). Konversi header ID 0xa11e → 0xD935 di local +
+/// central directory secara in-place (panjang sama, offset tidak berubah).
+/// Mengembalikan jumlah entry yang dikonversi.
+pub fn normalize_alignment_extra(apk: &Path) -> Result<usize, InjectError> {
+    let mut data = fs::read(apk).map_err(|e| io_err("APK output tidak bisa dibaca ulang.", format!("{apk:?}: {e}")))?;
+    let fail = |what: &str| InjectError::new(CODE_ZIP_WRITE_FAILED, format!("Struktur ZIP output tidak terduga saat normalisasi padding: {what}."));
+    // EOCD: cari dari belakang (komentar EOCD maks 65535 byte).
+    let tail_start = data.len().saturating_sub(22 + 0xFFFF);
+    let eocd = (tail_start..data.len().saturating_sub(3))
+        .rev()
+        .find(|&i| data.get(i..i + 4) == Some(b"PK\x05\x06"))
+        .ok_or_else(|| fail("EOCD tidak ada"))?;
+    if eocd + 22 > data.len() {
+        return Err(fail("EOCD terpotong"));
+    }
+    let total = u16::from_le_bytes([data[eocd + 10], data[eocd + 11]]) as usize;
+    let cd_offset = u32::from_le_bytes([data[eocd + 16], data[eocd + 17], data[eocd + 18], data[eocd + 19]]) as usize;
+    let mut p = cd_offset;
+    let mut patched = 0usize;
+    for _ in 0..total {
+        if data.get(p..p + 4) != Some(b"PK\x01\x02") {
+            return Err(fail("central directory rusak"));
+        }
+        let name_len = u16::from_le_bytes([data[p + 28], data[p + 29]]) as usize;
+        let extra_len = u16::from_le_bytes([data[p + 30], data[p + 31]]) as usize;
+        let comment_len = u16::from_le_bytes([data[p + 32], data[p + 33]]) as usize;
+        let local_off = u32::from_le_bytes([data[p + 42], data[p + 43], data[p + 44], data[p + 45]]) as usize;
+        let cd_extra = p + 46 + name_len;
+        if extra_len >= 6 && cd_extra + 4 <= data.len() && data[cd_extra..cd_extra + 2] == ZIP_RS_PAD_ID.to_le_bytes() {
+            let tlv_len = u16::from_le_bytes([data[cd_extra + 2], data[cd_extra + 3]]) as usize;
+            if tlv_len + 4 != extra_len {
+                return Err(fail("panjang TLV padding tidak konsisten"));
+            }
+            // Local header entry yang sama.
+            if data.get(local_off..local_off + 4) != Some(b"PK\x03\x04") {
+                return Err(fail("local header tidak ada"));
+            }
+            let l_name = u16::from_le_bytes([data[local_off + 26], data[local_off + 27]]) as usize;
+            let l_extra = u16::from_le_bytes([data[local_off + 28], data[local_off + 29]]) as usize;
+            let loc_extra = local_off + 30 + l_name;
+            if l_extra != extra_len || loc_extra + 4 > data.len() || data[loc_extra..loc_extra + 2] != ZIP_RS_PAD_ID.to_le_bytes() {
+                return Err(fail("extra field local header tidak cocok"));
+            }
+            data[cd_extra..cd_extra + 2].copy_from_slice(&ZIPALIGN_PAD_ID.to_le_bytes());
+            data[loc_extra..loc_extra + 2].copy_from_slice(&ZIPALIGN_PAD_ID.to_le_bytes());
+            patched += 1;
+        }
+        p = cd_extra + extra_len + comment_len;
+    }
+    if patched > 0 {
+        fs::write(apk, &data).map_err(|e| io_err("APK output tidak bisa ditulis ulang.", format!("{apk:?}: {e}")))?;
+    }
+    Ok(patched)
+}
+
 
 pub const MODE_STUB: &str = "stub";
 pub const MODE_LSPATCH: &str = "lspatch";
@@ -456,12 +518,25 @@ fn add_file_stream<W: Write + Seek>(
 
 // ── Manifest helpers ─────────────────────────────────────────────────────────
 
+/// Provider Modbridge asli milik target terintegrasi (mis. Tinker sendiri):
+/// manifest sudah punya `<provider>` dengan authority `<pkg>.tinker.modbridge`
+/// dan `<meta-data com.tinker.modbridge.schema>`. Mode B boleh menggantinya
+/// (provider + schema → versi suntikan); Mode A (stub) tetap menolak.
+#[derive(Debug, Clone, PartialEq)]
+struct IntegratedProvider {
+    provider_idx: usize,
+    provider_class: String,
+    meta_idx: usize,
+}
+
 /// Hasil analisa manifest sebelum injeksi (dipakai kedua mode).
 struct PreparedManifest {
     doc: Document,
     info: axml::ManifestInfo,
     authority: String,
     application_idx: usize,
+    /// `Some` bila target sudah punya provider Modbridge asli (bukan hasil suntikan).
+    integrated: Option<IntegratedProvider>,
 }
 
 fn load_manifest(archive: &mut ZipArchive<File>) -> Result<(Vec<u8>, Document, axml::ManifestInfo), InjectError> {
@@ -476,19 +551,6 @@ fn load_manifest(archive: &mut ZipArchive<File>) -> Result<(Vec<u8>, Document, a
 fn prepare_manifest(archive: &mut ZipArchive<File>) -> Result<PreparedManifest, InjectError> {
     let (_raw, doc, info) = load_manifest(archive)?;
     let authority = format!("{}{}", info.package, AUTHORITY_SUFFIX);
-    if info.has_lspatch_meta || info.meta_data_names.iter().any(|n| n == META_DATA_SCHEMA) {
-        return Err(InjectError::new(
-            CODE_ALREADY_INJECTED,
-            "APK ini sudah pernah disuntik Modbridge/LSPatch (meta-data injeksi sudah ada).",
-        ));
-    }
-    if info.provider_authorities.iter().any(|a| a == &authority) {
-        return Err(InjectError::with_detail(
-            CODE_AUTHORITY_CONFLICT,
-            format!("APK sudah punya provider dengan authority {authority}."),
-            "authority_conflict",
-        ));
-    }
     if !is_plausible_package(&info.package) {
         return Err(manifest_err(
             "Nama paket di manifest tidak valid.",
@@ -498,7 +560,63 @@ fn prepare_manifest(archive: &mut ZipArchive<File>) -> Result<PreparedManifest, 
     let application_idx = doc
         .find_start("application")
         .ok_or_else(|| manifest_err("Elemen <application> tidak ada di manifest.", "application hilang"))?;
-    Ok(PreparedManifest { doc, info, authority, application_idx })
+    if info.has_lspatch_meta {
+        return Err(InjectError::new(
+            CODE_ALREADY_INJECTED,
+            "APK ini sudah pernah disuntik Modbridge/LSPatch (meta-data injeksi sudah ada).",
+        ));
+    }
+    // Cari provider dengan authority Modbridge + meta-data schema di <application>.
+    let mut provider: Option<(usize, String)> = None;
+    let mut meta_idx: Option<usize> = None;
+    for (start, _end, name) in doc.children_of(application_idx) {
+        match name.as_str() {
+            "provider" if provider.is_none() => {
+                let has_auth = doc
+                    .attr_str(start, Some(axml::ANDROID_NS), "authorities")
+                    .map(|a| a.split(';').any(|p| p.trim() == authority))
+                    .unwrap_or(false);
+                if has_auth {
+                    let class = doc.attr_str(start, Some(axml::ANDROID_NS), "name").unwrap_or_default();
+                    provider = Some((start, class));
+                }
+            }
+            "meta-data"
+                if meta_idx.is_none()
+                    && doc.attr_str(start, Some(axml::ANDROID_NS), "name").as_deref() == Some(META_DATA_SCHEMA) =>
+            {
+                meta_idx = Some(start);
+            }
+            _ => {}
+        }
+    }
+    let integrated = match (provider, meta_idx) {
+        (Some((idx, class)), Some(meta)) => {
+            if class == PROVIDER_CLASS {
+                // Provider suntikan kita sendiri (hasil Mode A) → sudah pernah disuntik.
+                return Err(InjectError::new(
+                    CODE_ALREADY_INJECTED,
+                    "APK ini sudah pernah disuntik Modbridge (provider suntikan sudah ada).",
+                ));
+            }
+            Some(IntegratedProvider { provider_idx: idx, provider_class: class, meta_idx: meta })
+        }
+        (Some((_, class)), None) => {
+            return Err(InjectError::with_detail(
+                CODE_AUTHORITY_CONFLICT,
+                format!("APK sudah punya provider dengan authority {authority}."),
+                format!("authority_conflict; provider={class}"),
+            ));
+        }
+        (None, Some(_)) => {
+            return Err(InjectError::new(
+                CODE_ALREADY_INJECTED,
+                "APK ini sudah pernah disuntik Modbridge/LSPatch (meta-data injeksi sudah ada).",
+            ));
+        }
+        (None, None) => None,
+    };
+    Ok(PreparedManifest { doc, info, authority, application_idx, integrated })
 }
 
 fn is_plausible_package(pkg: &str) -> bool {
@@ -533,6 +651,16 @@ fn add_provider_and_schema(doc: &mut Document, app_idx: usize, authority: &str, 
         ],
         0,
     );
+}
+
+/// Ganti provider Modbridge asli target terintegrasi dengan provider suntikan
+/// (class → `InjectedModbridgeProvider`, exported=true, permission dilepas)
+/// dan schema meta-data → schema rules. Dipakai Mode B untuk self-demo Tinker.
+fn replace_provider_and_schema(doc: &mut Document, provider_idx: usize, meta_idx: usize, schema_json: &str) {
+    doc.set_attr(provider_idx, Some(axml::ANDROID_NS), "name", AttrValue::Str(PROVIDER_CLASS.to_string()));
+    doc.set_attr(provider_idx, Some(axml::ANDROID_NS), "exported", AttrValue::Bool(true));
+    doc.remove_attr(provider_idx, Some(axml::ANDROID_NS), "permission");
+    doc.set_attr(meta_idx, Some(axml::ANDROID_NS), "value", AttrValue::Str(schema_json.to_string()));
 }
 
 /// Pastikan `<uses-sdk android:minSdkVersion>=28`; tambah `<uses-sdk>` bila belum ada.
@@ -593,6 +721,18 @@ pub fn inject_stub(apk_path: &Path, label: &str, provider_dex_path: &Path) -> Re
     let (mut archive, input_bytes) = open_apk(apk_path)?;
     let names = entry_names(&mut archive)?;
     let prepared = prepare_manifest(&mut archive)?;
+    if let Some(int) = &prepared.integrated {
+        // Target terintegrasi (mis. Tinker sendiri): Mode A (stub) tidak berlaku —
+        // provider asli tidak boleh ditimpa stub. Mode B (LSPatch) menggantinya.
+        return Err(InjectError::with_detail(
+            CODE_AUTHORITY_CONFLICT,
+            format!(
+                "APK sudah punya provider Modbridge asli ({}) — Mode A (stub) hanya untuk app tanpa SDK; pakai Mode B (LSPatch).",
+                int.provider_class
+            ),
+            "authority_conflict",
+        ));
+    }
     let provider_dex = read_required_file(provider_dex_path, "DEX provider suntikan", CODE_DEX_INJECT_FAILED)?;
     if provider_dex.len() < 8 || &provider_dex[0..4] != b"dex\n" {
         return Err(InjectError::with_detail(
@@ -644,6 +784,7 @@ pub fn inject_stub(apk_path: &Path, label: &str, provider_dex_path: &Path) -> Re
         .map_err(|e| io_err("Metadata output gagal dibaca.", e.to_string()))?
         .len();
     drop(file);
+    normalize_alignment_extra(&out_path)?;
     if stripped_sig == 0 {
         warnings.push("APK input tidak punya signature v1 JAR — tidak ada yang dibuang.".to_string());
     }
@@ -841,6 +982,8 @@ fn build_origin_apk(
     add_bytes(&mut writer, RULES_ASSET, rules_raw, CompressionMethod::Deflated, false)?;
     let file = writer.finish().map_err(|e| zip_err("Gagal menyelesaikan origin.apk.", e.to_string()))?;
     file.sync_all().map_err(|e| io_err("origin.apk gagal di-flush.", e.to_string()))?;
+    drop(file);
+    normalize_alignment_extra(out_path)?;
     Ok(())
 }
 
@@ -878,6 +1021,12 @@ pub fn inject_lspatch(
     }
 
     let mut warnings: Vec<String> = Vec::new();
+    if let Some(int) = &prepared.integrated {
+        warnings.push(format!(
+            "Target sudah punya Modbridge SDK asli ({}): provider diganti provider suntikan + schema diganti schema rules (self-demo).",
+            int.provider_class
+        ));
+    }
     let original_factory = prepared.info.app_component_factory.clone();
     if let Some(factory) = &original_factory {
         warnings.push(format!(
@@ -904,7 +1053,11 @@ pub fn inject_lspatch(
     );
     doc.set_attr(prepared.application_idx, Some(axml::ANDROID_NS), "debuggable", AttrValue::Bool(false));
     ensure_min_sdk_28(&mut doc, &prepared.info)?;
-    add_provider_and_schema(&mut doc, prepared.application_idx, &prepared.authority, &rules.schema_json);
+    if let Some(int) = &prepared.integrated {
+        replace_provider_and_schema(&mut doc, int.provider_idx, int.meta_idx, &rules.schema_json);
+    } else {
+        add_provider_and_schema(&mut doc, prepared.application_idx, &prepared.authority, &rules.schema_json);
+    }
     doc.add_child(
         prepared.application_idx,
         "meta-data",
@@ -974,6 +1127,7 @@ pub fn inject_lspatch(
     })();
     let _ = fs::remove_file(&origin_path);
     let output_bytes = write_result?;
+    normalize_alignment_extra(&out_path)?;
 
     Ok(LspatchSuccess {
         unsigned_path: out_path.to_string_lossy().into_owned(),
@@ -1015,6 +1169,7 @@ mod tests {
     use super::*;
     use crate::axml::{android_attr, plain_attr, Node, ANDROID_NS};
     use std::io::Cursor;
+    use zip::write::SimpleFileOptions;
 
     fn manifest_doc(pkg: &str, with_uses_sdk: bool) -> Document {
         let mut doc = Document::default();
@@ -1404,6 +1559,25 @@ mod tests {
 
     // ── Mode B ──────────────────────────────────────────────────────────────
 
+    /// (extra_len, 8 byte pertama extra, offset data) dari local file header entry `name`.
+    fn local_extra_info(apk: &Path, name: &str) -> (usize, Vec<u8>, u64) {
+        let data = fs::read(apk).unwrap();
+        let mut off = 0usize;
+        while let Some(i) = data[off..].iter().position(|b| *b == b'P').map(|p| off + p) {
+            if data.get(i..i + 4) == Some(b"PK\x03\x04") {
+                let nlen = u16::from_le_bytes([data[i + 26], data[i + 27]]) as usize;
+                let elen = u16::from_le_bytes([data[i + 28], data[i + 29]]) as usize;
+                if data.get(i + 30..i + 30 + nlen) == Some(name.as_bytes()) {
+                    let extra_start = i + 30 + nlen;
+                    let head = data[extra_start..extra_start + elen.min(8)].to_vec();
+                    return (elen, head, (extra_start + elen) as u64);
+                }
+            }
+            off = i + 1;
+        }
+        panic!("entry {name} tidak ditemukan di {apk:?}");
+    }
+
     fn lspatch_fixture(tag: &str, doc: &Document, extra: &[(&str, &[u8])]) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
         let dir = tmpdir(tag);
         let apk = dir.join("demo.apk");
@@ -1455,6 +1629,18 @@ mod tests {
             assert_eq!(method, CompressionMethod::Stored, "{name} harus STORED");
         }
         assert_eq!(read_zip_entry(&out, "assets/lspatch/so/arm64-v8a/liblspatch.so").unwrap(), b"\x7fELF-arm64");
+
+        // Entry STORED ter-align 16 KB dengan padding extra field 0xD935 (ala zipalign) —
+        // BUKAN 0xa11e milik zip-rs (dipotong apksig saat re-sign).
+        for name in ["assets/lspatch/origin.apk", "assets/lspatch/so/arm64-v8a/liblspatch.so", "resources.arsc"] {
+            let (extra_len, extra_head, data_offset) = local_extra_info(&out, name);
+            assert!(extra_len >= 6, "{name}: harus ada padding, dapat {extra_len}");
+            assert_eq!(&extra_head[0..2], &[0x35, 0xD9], "{name}: header padding harus 0xD935");
+            let tlv_len = u16::from_le_bytes([extra_head[2], extra_head[3]]) as usize;
+            assert_eq!(tlv_len, extra_len - 4, "{name}: panjang TLV harus konsisten dengan extra field");
+            assert_eq!(u16::from_le_bytes([extra_head[4], extra_head[5]]), ALIGN_BYTES, "{name}: nilai alignment");
+            assert_eq!(data_offset % (ALIGN_BYTES as u64), 0, "{name}: data harus 16 KB aligned");
+        }
 
         // Manifest outer.
         let doc = axml::parse(&read_zip_entry(&out, "AndroidManifest.xml").unwrap()).unwrap();
@@ -1540,6 +1726,122 @@ mod tests {
         doc.add_child(app, "meta-data", vec![android_attr("name", AttrValue::Str("lspatch".into())), android_attr("value", AttrValue::Str("e30=".into()))], 4);
         fixture_apk(&apk, &doc, &[]);
         let err = inject_lspatch(&apk, &module, &rules, &dir.join("lspatch"), &provider).unwrap_err();
+        assert_eq!(err.code, CODE_ALREADY_INJECTED);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Manifest ala Tinker sendiri: provider Modbridge asli (nama relatif + permission)
+    /// dan meta-data schema asli.
+    fn integrated_manifest_doc() -> Document {
+        let mut doc = manifest_doc("com.tinker.app", true);
+        let app = doc.find_start("application").unwrap();
+        doc.add_child(
+            app,
+            "provider",
+            vec![
+                android_attr("name", AttrValue::Str(".modbridge.ModbridgeProvider".into())),
+                android_attr("authorities", AttrValue::Str("com.tinker.app.tinker.modbridge".into())),
+                android_attr("exported", AttrValue::Bool(true)),
+                android_attr("permission", AttrValue::Str("com.tinker.permission.MODBRIDGE".into())),
+            ],
+            4,
+        );
+        doc.add_child(
+            app,
+            "meta-data",
+            vec![
+                android_attr("name", AttrValue::Str(META_DATA_SCHEMA.into())),
+                android_attr("value", AttrValue::Str("{\"v\":1,\"name\":\"Tinker\"}".into())),
+            ],
+            4,
+        );
+        doc
+    }
+
+    #[test]
+    fn lspatch_replaces_provider_and_schema_on_integrated_target() {
+        let (dir, apk, module, rules, provider) = lspatch_fixture("lsp-integrated", &integrated_manifest_doc(), &[]);
+        let ok = inject_lspatch(&apk, &module, &rules, &dir.join("lspatch"), &provider).expect("target terintegrasi harus bisa di-patch Mode B");
+        assert_eq!(ok.package, "com.tinker.app");
+        assert_eq!(ok.authority, "com.tinker.app.tinker.modbridge");
+        assert_eq!(ok.rules_applied, 2);
+        assert_eq!(ok.hooks_active, 2);
+        assert!(ok.warnings.iter().any(|w| w.contains("provider diganti")), "warnings: {:?}", ok.warnings);
+
+        let out = PathBuf::from(&ok.unsigned_path);
+        let doc = axml::parse(&read_zip_entry(&out, "AndroidManifest.xml").unwrap()).unwrap();
+        let info = axml::inspect(&doc).unwrap();
+        assert_eq!(info.app_component_factory.as_deref(), Some(LSPATCH_METALOADER_CLASS));
+        assert!(info.has_lspatch_meta);
+        assert_eq!(info.provider_authorities, vec!["com.tinker.app.tinker.modbridge".to_string()], "provider tidak boleh dobel");
+        let app = doc.find_start("application").unwrap();
+        let providers: Vec<_> = doc.children_of(app).into_iter().filter(|(_, _, n)| n == "provider").collect();
+        assert_eq!(providers.len(), 1, "provider asli diganti di tempat, bukan ditambah");
+        let p = providers[0].0;
+        assert_eq!(doc.attr_str(p, Some(ANDROID_NS), "name").as_deref(), Some(PROVIDER_CLASS));
+        assert!(doc.attr(p, Some(ANDROID_NS), "permission").is_none(), "permission provider asli dilepas");
+        assert_eq!(doc.attr(p, Some(ANDROID_NS), "exported").map(|a| &a.value), Some(&AttrValue::Bool(true)));
+        let metas: Vec<_> = doc
+            .children_of(app)
+            .into_iter()
+            .filter(|(s, _, n)| n == "meta-data" && doc.attr_str(*s, Some(ANDROID_NS), "name").as_deref() == Some(META_DATA_SCHEMA))
+            .collect();
+        assert_eq!(metas.len(), 1, "meta-data schema diganti di tempat, tidak dobel");
+        let schema_raw = doc.attr_str(metas[0].0, Some(ANDROID_NS), "value").unwrap();
+        let schema: Value = serde_json::from_str(&schema_raw).unwrap();
+        assert_eq!(schema["injected"], true);
+        assert_eq!(schema["hooks_active"], 2);
+        assert_eq!(schema["toggles"][0]["id"], "rule_1");
+        // origin.apk tetap memuat manifest asli (tidak diubah).
+        let origin_path = dir.join("origin-integrated.apk");
+        extract_entry_to(&out, LSPATCH_ORIGIN_ASSET, &origin_path);
+        let origin_doc = axml::parse(&read_zip_entry(&origin_path, "AndroidManifest.xml").unwrap()).unwrap();
+        assert_eq!(origin_doc.attr_str(origin_doc.find_start("application").unwrap(), Some(ANDROID_NS), "name").as_deref(), Some("com.example.demo.DemoApp"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stub_on_integrated_target_returns_authority_conflict() {
+        let dir = tmpdir("stub-integrated");
+        let apk = dir.join("tinker.apk");
+        fixture_apk(&apk, &integrated_manifest_doc(), &[]);
+        let dex_path = dir.join("provider.dex");
+        fs::write(&dex_path, provider_dex_bytes()).unwrap();
+        let err = inject_stub(&apk, "Tinker", &dex_path).unwrap_err();
+        assert_eq!(err.code, CODE_AUTHORITY_CONFLICT);
+        assert!(err.message.contains("Mode B"), "pesan: {}", err.message);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn own_injected_provider_is_treated_as_already_injected() {
+        let dir = tmpdir("integrated-own");
+        let apk = dir.join("stub.apk");
+        let mut doc = manifest_doc("com.example.demo", true);
+        let app = doc.find_start("application").unwrap();
+        doc.add_child(
+            app,
+            "provider",
+            vec![
+                android_attr("name", AttrValue::Str(PROVIDER_CLASS.into())),
+                android_attr("authorities", AttrValue::Str("com.example.demo.tinker.modbridge".into())),
+                android_attr("exported", AttrValue::Bool(true)),
+            ],
+            4,
+        );
+        doc.add_child(
+            app,
+            "meta-data",
+            vec![
+                android_attr("name", AttrValue::Str(META_DATA_SCHEMA.into())),
+                android_attr("value", AttrValue::Str("{}".into())),
+            ],
+            4,
+        );
+        fixture_apk(&apk, &doc, &[]);
+        let dex_path = dir.join("provider.dex");
+        fs::write(&dex_path, provider_dex_bytes()).unwrap();
+        let err = inject_stub(&apk, "Demo", &dex_path).unwrap_err();
         assert_eq!(err.code, CODE_ALREADY_INJECTED);
         let _ = fs::remove_dir_all(&dir);
     }
