@@ -4,6 +4,7 @@ import com.tinker.app.core.util.Result
 import com.tinker.app.modbridge.ModToggleType
 import com.tinker.app.modbridge.ModValue
 import com.tinker.app.modbridge.ModbridgeJson
+import com.tinker.app.feature.modmenu.ModMenuChips
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -216,6 +217,33 @@ class HookRulesTest {
         assertEquals(HookValue.BoolValue(true), verbose.value)
         // id preset valid untuk schema Modbridge.
         for (r in rules) assertNotNull(ModbridgeSchemaIdCheck.valid(r.id))
+    }
+
+    @Test fun dex_patch_schema_mode_is_parsed_labeled_and_roundtrips() {
+        val json = """{"v":1,"name":"Tinker (Dex Patch)","injected":true,"stubs":false,"hooks_active":1,"mode":"dex_patch","toggles":[{"id":"rule_1","type":"int","label":"FastLog mono → 16dp","default":16,"min":0,"max":32},{"id":"rule_2","type":"bool","label":"TinkerLog verbose → true (skip: field_set_unsupported)","default":true,"stub":true,"skip_reason":"field_set_unsupported"}]}"""
+        val parsed = ModbridgeJson.parseSchema(json) as Result.Success
+        val schema = parsed.data
+        assertEquals("dex_patch", schema.mode)
+        assertTrue(schema.injected)
+        assertFalse(schema.stubs)
+        assertEquals(1, schema.hooksActive)
+        assertEquals("Dex patch — 1 method aktif", schema.injectedStatusLabel())
+        assertEquals("Dex patch — 1 method aktif", ModMenuChips.detectedChip(schema))
+        // toggle skip (stub:true / skip_reason) tetap toggle Modbridge valid.
+        assertEquals(2, schema.toggles.size)
+        assertEquals(16, (schema.toggle("rule_1")!!.defaultValue as com.tinker.app.modbridge.ModValue.IntValue).value)
+        // Serialisasi ulang mempertahankan mode → label tetap Dex patch.
+        val again = (ModbridgeJson.parseSchema(ModbridgeJson.schemaToJson(schema)) as Result.Success).data
+        assertEquals(schema, again)
+        assertEquals("dex_patch", again.mode)
+        assertEquals("Dex patch — 1 method aktif", again.injectedStatusLabel())
+    }
+
+    @Test fun schema_without_mode_keeps_old_labels() {
+        val lspatch = """{"v":1,"name":"X","injected":true,"hooks_active":2,"toggles":[{"id":"a","type":"bool","label":"A","default":false}]}"""
+        val s1 = (ModbridgeJson.parseSchema(lspatch) as Result.Success).data
+        assertNull(s1.mode)
+        assertEquals("LSPatch hook — 2 hook aktif", s1.injectedStatusLabel())
     }
 }
 

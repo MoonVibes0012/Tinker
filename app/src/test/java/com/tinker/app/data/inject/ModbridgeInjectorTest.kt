@@ -315,4 +315,150 @@ class ModbridgeInjectorTest {
         assertEquals("panic", f.code)
         assertTrue(f.message.contains("boom"))
     }
+
+    // ── Mode C — Dex Patch (Rev G.2) ────────────────────────────────────────
+
+    @Test fun bridge_parses_dex_patch_success() {
+        val json = """{"ok":true,"mode":"dex_patch","unsigned_path":"/cache/unsigned-3.apk","package":"com.example.demo","authority":"com.example.demo.tinker.modbridge","rules_total":2,"rules_patched":1,"rules_skipped":1,"skipped_reasons":["rule_2: field_set_unsupported"],"patched_methods":1,"dex_patched":["classes.dex"],"dex_entry":"classes2.dex","schema_json":"{\"v\":1,\"mode\":\"dex_patch\"}","toggles":2,"input_bytes":100,"output_bytes":200,"warnings":["w1"]}"""
+        val r = ModbridgeInjectBridge.parse(json) as InjectBridgeResult.DexPatchSuccess
+        assertEquals("/cache/unsigned-3.apk", r.unsignedPath)
+        assertEquals("com.example.demo", r.packageName)
+        assertEquals(2, r.rulesTotal)
+        assertEquals(1, r.rulesPatched)
+        assertEquals(1, r.rulesSkipped)
+        assertEquals(listOf("rule_2: field_set_unsupported"), r.skippedReasons)
+        assertEquals(1, r.patchedMethods)
+        assertEquals(listOf("classes.dex"), r.dexPatched)
+        assertEquals("classes2.dex", r.dexEntry)
+        assertEquals(2, r.toggles)
+        assertEquals(listOf("w1"), r.warnings)
+        // unsigned_path kosong → error invalid_json.
+        val bad = ModbridgeInjectBridge.parse("""{"ok":true,"mode":"dex_patch","unsigned_path":"","package":"x"}""") as InjectBridgeResult.Error
+        assertEquals("invalid_json", bad.code)
+    }
+
+    @Test fun dexpatch_flow_writes_rules_calls_native_signs_and_summarizes() {
+        val assets = fullAssets()
+        val env = FakeEnv(File(tmp.root, "work-dexp"), assets)
+        var captured: Triple<String, String, String>? = null // apk, label, providerDexPath
+        var capturedRules: String? = null
+        var providerBytesAtCall: String? = null
+        var rulesAtCall: String? = null
+        val unsigned = unsignedFile("unsigned-dexp.apk")
+        val source = sourceApk("dexp-source.apk")
+        val injector = ModbridgeInjector(
+            env = env,
+            injectDexPatchFn = { apk, label, rulesPath, providerDexPath ->
+                captured = Triple(apk, label, providerDexPath)
+                capturedRules = rulesPath
+                rulesAtCall = File(rulesPath).readText()
+                providerBytesAtCall = File(providerDexPath).readText()
+                JSONObject()
+                    .put("ok", true).put("mode", "dex_patch").put("unsigned_path", unsigned)
+                    .put("package", "com.example.demo").put("authority", "com.example.demo.tinker.modbridge")
+                    .put("rules_total", 2).put("rules_patched", 1).put("rules_skipped", 1)
+                    .put("skipped_reasons", org.json.JSONArray().put("rule_2: field_set_unsupported"))
+                    .put("patched_methods", 1)
+                    .put("dex_patched", org.json.JSONArray().put("classes.dex"))
+                    .put("dex_entry", "classes2.dex")
+                    .put("schema_json", "{\"v\":1,\"mode\":\"dex_patch\",\"injected\":true,\"stubs\":false,\"hooks_active\":1,\"toggles\":[]}")
+                    .put("toggles", 2).put("input_bytes", 100).put("output_bytes", 200)
+                    .put("warnings", org.json.JSONArray().put("1 field_set rule tidak didukung di Mode C (API 26–27) — akan dilewati; gunakan SDK manual atau LSPatch (API 28+) untuk field_set"))
+                    .toString()
+            },
+            signFn = fakeSigner(),
+        )
+        val outcome = injector.injectDexPatch(source, "Demo", SelfDemoPreset.rules())
+        val s = (outcome as InjectOutcome.Success).summary
+        assertEquals(InjectMode.DEX_PATCH, s.mode)
+        assertEquals("com.example.demo", s.packageName)
+        assertEquals("com.example.demo.tinker.modbridge", s.authority)
+        assertEquals(2, s.toggles)
+        assertEquals(2, s.rulesTotal)
+        assertEquals(1, s.rulesPatched)
+        assertEquals(1, s.rulesSkipped)
+        assertEquals(listOf("rule_2: field_set_unsupported"), s.skippedReasons)
+        assertEquals(1, s.patchedMethods)
+        assertEquals(listOf("classes.dex"), s.dexPatched)
+        assertEquals(1, s.rulesApplied)
+        assertEquals(1, s.hooksActive)
+        assertTrue(s.providerReal)
+        assertEquals(26, s.androidMin)
+        assertEquals("classes2.dex", s.dexEntry)
+        assertNull(s.module)
+        assertTrue(s.verifiedV1)
+        assertTrue(s.verifiedV2)
+        assertEquals("{\"v\":1,\"mode\":\"dex_patch\",\"injected\":true,\"stubs\":false,\"hooks_active\":1,\"toggles\":[]}", s.schemaJson)
+        assertEquals(1, s.warnings.size)
+        assertTrue(s.warnings[0].contains("field_set"))
+        assertTrue(File(s.signedPath).isFile)
+        assertFalse(File(unsigned).exists())
+        assertFalse("input staged dihapus", File(captured!!.first).exists())
+        assertEquals("Demo", captured!!.second)
+        assertEquals("dex\n035\u0000PROVIDER", providerBytesAtCall)
+        val rulesRoot = JSONObject(rulesAtCall!!)
+        assertEquals(2, rulesRoot.getJSONArray("rules").length())
+        assertEquals("rule_1", rulesRoot.getJSONArray("rules").getJSONObject(0).getString("id"))
+        assertEquals("field_set", rulesRoot.getJSONArray("rules").getJSONObject(1).getString("kind"))
+        assertEquals("Demo (Dex Patch)", rulesRoot.getJSONObject("schema").getString("name"))
+        assertTrue(capturedRules!!.endsWith("rules-dexpatch.json"))
+    }
+
+    @Test fun dexpatch_rejects_empty_rules_before_native() {
+        val env = FakeEnv(File(tmp.root, "work-dexp2"), fullAssets())
+        var called = false
+        val injector = ModbridgeInjector(
+            env = env,
+            injectDexPatchFn = { _, _, _, _ -> called = true; "{}" },
+            signFn = fakeSigner(),
+        )
+        val f = injector.injectDexPatch(sourceApk("dexp-empty.apk"), "X", emptyList()) as InjectOutcome.Failure
+        assertEquals("rules_invalid", f.code)
+        assertEquals(InjectOutcome.STAGE_PREPARE, f.stage)
+        assertFalse(called)
+    }
+
+    @Test fun dexpatch_missing_provider_asset_returns_asset_missing() {
+        val assets = fullAssets()
+        assets.remove(ModbridgeInjector.PROVIDER_DEX_ASSET)
+        val env = FakeEnv(File(tmp.root, "work-dexp3"), assets)
+        val injector = ModbridgeInjector(
+            env = env,
+            injectDexPatchFn = { _, _, _, _ -> "{}" },
+            signFn = fakeSigner(),
+        )
+        val f = injector.injectDexPatch(sourceApk("dexp-noasset.apk"), "X", SelfDemoPreset.rules()) as InjectOutcome.Failure
+        assertEquals("asset_missing", f.code)
+        assertEquals(InjectOutcome.STAGE_PREPARE, f.stage)
+    }
+
+    @Test fun dexpatch_native_error_and_sign_failure_pass_through() {
+        val env = FakeEnv(File(tmp.root, "work-dexp4"), fullAssets())
+        val injector = ModbridgeInjector(
+            env = env,
+            injectDexPatchFn = { _, _, _, _ ->
+                """{"ok":false,"code":"dex_patch_failed","message":"Semua rule dilewati","detail":"rule_1: class_not_found"}"""
+            },
+            signFn = fakeSigner(),
+        )
+        val f = injector.injectDexPatch(sourceApk("dexp-fail.apk"), "X", SelfDemoPreset.rules()) as InjectOutcome.Failure
+        assertEquals("dex_patch_failed", f.code)
+        assertEquals("Semua rule dilewati", f.message)
+        assertEquals("rule_1: class_not_found", f.detail)
+        assertEquals(InjectOutcome.STAGE_INJECT, f.stage)
+
+        // Sign gagal (mis. exception BC di HP lama) → sign_failed tahap sign.
+        val unsigned = unsignedFile("unsigned-dexp-sign.apk")
+        val injector2 = ModbridgeInjector(
+            env = env,
+            injectDexPatchFn = { _, _, _, _ ->
+                """{"ok":true,"mode":"dex_patch","unsigned_path":"$unsigned","package":"com.example.demo","authority":"com.example.demo.tinker.modbridge","rules_total":1,"rules_patched":1,"rules_skipped":0,"skipped_reasons":[],"patched_methods":1,"dex_patched":["classes.dex"],"dex_entry":"classes2.dex","schema_json":"{}","toggles":1,"input_bytes":1,"output_bytes":1,"warnings":[]}"""
+            },
+            signFn = { _, _ -> SignResult.Error("Signing APK gagal: exception unwrapping private key", "NoSuchAlgorithmException") },
+        )
+        val sf = injector2.injectDexPatch(sourceApk("dexp-sign.apk"), "X", SelfDemoPreset.rules()) as InjectOutcome.Failure
+        assertEquals("sign_failed", sf.code)
+        assertEquals(InjectOutcome.STAGE_SIGN, sf.stage)
+        assertFalse(File(unsigned).exists())
+    }
 }
