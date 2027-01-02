@@ -79,5 +79,29 @@ minSdk 26 aplikasi. Tidak ada permission berbahaya baru; tetap tanpa `QUERY_ALL_
   provider + meta-data `lspatch`; `apksigner sign` + `verify` v3 OK; `zipalign -c -P 16` OK.
 - Token GitHub tidak ditulis di file/commit/log (credential helper `/tmp/.ghcred`).
 
+## Perbaikan setelah run CI pertama (8a720c3, build-apk gagal)
+- `[ci]` build-apk ternyata belum mengunduh `tinker-inject-assets` → langkah download +
+  pasang ke `app/src/main/assets/{lspatch,modbridge/inject}` ditambahkan sebelum
+  `assembleDebug`.
+- `[ci]` validasi salah mengharapkan `assets/lspatch/metaloader.dex`; metaloader LSPatch
+  adalah `classes.dex` root (diverifikasi dengan `grep -a LSPAppComponentFactoryStub`).
+- `[rust]` celah DoD self-demo: Tinker sendiri sudah punya provider + meta-data schema
+  sehingga injector menolak (`already_injected`/`authority_conflict`) dan UI tidak
+  menampilkan tombol. Fix: target terintegrasi → Mode B mengganti provider in-place
+  (`replace_provider_and_schema`, `axml::Document::remove_attr`), Mode A tetap
+  `authority_conflict`; UI `isSelfTarget` + blok Self-demo + Mode A nonaktif di dialog.
+- `[rust]` apksig memotong extra field padding `0xa11e` milik zip-rs saat re-sign (extra
+  field rusak → `unzip -t` gagal). Fix: `normalize_alignment_extra` mengonversi header
+  padding ke `0xD935` (format zipalign) in-place; teruji 16 KB aligned + TLV konsisten.
+- `[ci]` validasi ditambah: Mode B pada APK Tinker asli (self-demo) → provider diganti di
+  tempat (jumlah provider sama), schema rules, sign/verify/zipalign/unzip OK.
+
+## Gate lokal akhir
+- `cargo test`: **127** (100 lib + 2 + 13 + 12), clippy `-D warnings` bersih.
+- `./gradlew --no-daemon testDebugUnitTest`: **289** tes, 0 gagal.
+- Validasi end-to-end CI dijalankan lokal terhadap `app-debug.apk` hasil `assembleDebug`:
+  Mode A/B dummy, authority_conflict, self-demo Mode B Tinker asli, re-sign, verify,
+  zipalign 16 KB, `unzip -t` — semua lulus.
+
 ## Hasil CI
-(lihat commit `[docs]` lanjutan setelah run selesai)
+(lihat laporan akhir / commit `[docs]` lanjutan setelah run selesai)

@@ -313,8 +313,8 @@ Setelah tiap push, lapor 1–2 kalimat: `Pushed [scope] message — CI: X`.
 
 ## Catatan rev G.1 (Suntik SDK — stub + LSPatch hook)
 
-Basis: Rev G head `e1fe874` (fork `prehutao1-wq/Tinker`, PR #2). 11 commit kecil scoped
-di atas basis (lihat `RENCANA/2027-01-02-rev-g1-suntik-sdk.md`).
+Basis: Rev G head `e1fe874` (fork `prehutao1-wq/Tinker`, PR #2). Commit kecil scoped di atas
+basis — daftar lengkap + hash lihat `RENCANA/2027-01-02-rev-g1-suntik-sdk.md`.
 
 - **Aset injeksi** (`tools/build-inject-assets.sh`, job CI `build-inject` → artifact
   `tinker-inject-assets`): ekstrak `metaloader.dex`, `loader.dex`, `so/<abi>/liblspatch.so`
@@ -360,10 +360,26 @@ di atas basis (lihat `RENCANA/2027-01-02-rev-g1-suntik-sdk.md`).
   muat) + `StatusRowLayout.chipFitsBesideText` (murni, diuji) + `ModMenuChips` label.
   FlowRow untuk baris chip-saja. Tidak ada `@Preview` (tak ada `ui-tooling-preview` di
   cache/CI); keputusan layout diuji JVM.
-- **Gate lokal**: `cargo test` 123 (96 lib + 2 + 13 + 12), clippy bersih;
-  `./gradlew --no-daemon testDebugUnitTest` 285 (naik dari 222; +63). CI 5 job; `build-apk`
-  menambah langkah validasi end-to-end `inject_cli` (target dummy Mode A/B → cek manifest
-  via aapt2 → `apksigner` sign/verify → `authority_conflict` di APK Tinker). Artifact
+- **Self-demo Tinker (target terintegrasi)**: Tinker sendiri sudah punya provider Modbridge
+  asli (`com.tinker.app.tinker.modbridge`) + meta-data schema. `prepare_manifest` mendeteksi
+  itu → `IntegratedProvider`; Mode B **mengganti provider di tempat** (`replace_provider_and_schema`:
+  `android:name` → `InjectedModbridgeProvider`, `exported=true`, `permission` dilepas via
+  `Document::remove_attr`, meta-data schema → schema rules; jumlah provider tetap) dan memberi
+  warning "provider diganti"; Mode A pada target terintegrasi → `authority_conflict`. UI:
+  `isSelfTarget`/`selfPackage` (dari `app.packageName`) → `showsInjectAction` true walau
+  schema ada, `stubModeAvailable=false` (dialog Mode A nonaktif + `modeNotice`), blok
+  "Self-demo LSPatch" di TargetCard.
+- **Padding 16 KB ala zipalign**: entry STORED ter-align memakai extra field `0xD935`;
+  setelah ZIP selesai, `normalize_alignment_extra` menormalkan header `0xa11e` (zip-rs) →
+  `0xD935` in-place (local + central directory) karena apksig memotong extra `0xa11e` saat
+  re-sign. Tanpa ini `unzip -t` APK signed gagal (extra field rusak).
+- **Gate lokal**: `cargo test` 127 (100 lib + 2 + 13 + 12; naik dari 95), clippy bersih;
+  `./gradlew --no-daemon testDebugUnitTest` 289 (naik dari 222; +67). CI 5 job; `build-apk`
+  menyalin artifact `tinker-inject-assets` ke `app/src/main/assets/` sebelum assemble, lalu
+  validasi end-to-end `inject_cli`: target dummy Mode A/B (metaloader = `classes.dex` root,
+  bukan `assets/lspatch/metaloader.dex`) → cek manifest via aapt2 → `apksigner` sign/verify
+  → `authority_conflict` di APK Tinker → **self-demo Mode B di APK Tinker asli** (provider
+  diganti di tempat, schema rules, sign + verify + zipalign + unzip). Artifact
   `tinker-revG1-debug-apk`.
 
 ## Dokumen pendamping

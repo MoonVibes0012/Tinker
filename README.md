@@ -901,6 +901,11 @@ check bisa menolak. Hanya untuk app milik sendiri / uji coba pribadi.
 - Setelah APK hasil di-install ulang dan target dipilih lagi: schema hasil suntikan terbaca
   dari meta-data → chip status **Injected stub — N toggle (stub)** atau **LSPatch hook — N
   hook aktif** (menggantikan "Apply tersedia"); overlay berjalan seperti target SDK biasa.
+- **Self-demo Tinker sendiri**: Tinker sudah punya Modbridge SDK asli, jadi kartu Target
+  untuk Tinker menampilkan blok "Self-demo LSPatch" + tombol **Suntik SDK (paksa)** (target
+  terintegrasi). Di dialog, Mode A (stub) **nonaktif** dengan teks "Tidak tersedia untuk
+  Tinker sendiri — provider Modbridge asli sudah ada; pakai Mode B (LSPatch)." — hanya Mode
+  B yang boleh (lihat §Mode B → target terintegrasi).
 
 ### Mode A — Stub Provider
 
@@ -975,6 +980,23 @@ check bisa menolak. Hanya untuk app milik sendiri / uji coba pribadi.
   built-in. Schema hasil suntikan: satu toggle per rule (`id = rule_1…`), bool→bool,
   int→int rentang nilai±16, float→float rentang ±1.0, string→enum satu nilai (informatif —
   schema v1 belum punya input teks di overlay).
+- **Target terintegrasi (Tinker sendiri — self-demo)**: manifest Tinker sudah mendeklarasikan
+  `<provider>` berauthority `com.tinker.app.tinker.modbridge` + `<meta-data
+  com.tinker.modbridge.schema>` (SDK asli, prefs `tinker_modbridge`). Karena itu injector
+  memperlakukan Tinker sebagai *target terintegrasi*: Mode B **mengganti deklarasi provider
+  di tempat** — `android:name` → `com.tinker.modbridge.inject.InjectedModbridgeProvider`,
+  `exported=true`, atribut `permission` dilepas — dan **menimpa nilai meta-data schema**
+  dengan schema rules (jumlah provider di manifest tidak berubah, tidak ada authority dobel;
+  `origin.apk` tetap memuat manifest asli). Setelah install ulang, provider Modbridge Tinker
+  = provider suntikan (prefs `tinker_hook_config`), overlay membaca schema rules (toggle =
+  id rule) dan hook module membaca prefs yang sama. Mode A pada target terintegrasi ditolak
+  `authority_conflict` (stub tidak boleh menimpa SDK asli). Target tanpa SDK tidak terpengaruh
+  jalur ini (provider + meta-data ditambahkan seperti biasa).
+- **Padding 16 KB ala zipalign**: entry STORED yang perlu alignment (`origin.apk`,
+  `liblspatch.so`, `resources.arsc`) memakai extra field `0xD935` (format `zipalign`).
+  zip-rs menulis padding dengan header `0xa11e`; apksig/apksigner tidak mengenalnya dan
+  memotong extra field itu saat re-sign → injector menormalkan header ID `0xa11e` → `0xD935`
+  in-place (local + central directory) setelah ZIP selesai ditulis.
 - **Self-demo hook** (target Tinker demo, `SelfDemoPreset`):
   1. `rule_1` `method_return` `com.tinker.app.modbridge.ModbridgeSelf.resolveFastLogMonoDp`
      → `16` (int) — ukuran font mono daftar log FastLog dipaksa 16 (terlihat di layar
@@ -1007,18 +1029,19 @@ check bisa menolak. Hanya untuk app milik sendiri / uji coba pribadi.
 
 ### Tes rev G.1
 
-Kotlin JVM `./gradlew testDebugUnitTest` — **285 tes** (naik dari 222; +63):
+Kotlin JVM `./gradlew testDebugUnitTest` — **289 tes** (naik dari 222; +67):
 
 | Test | Jumlah | Fokus |
 |------|--------|-------|
 | `HookRulesTest` | 14 | validasi draft, id/label, schema per tipe, range, JSON rules/schema/store, preset Self-demo |
 | `HookRuleStoreTest` | 5 | nama berkas `modmenu_hookrules_<pkg>.json`, save/load per target, korup → kosong |
 | `ModbridgeInjectorTest` | 12 | bridge JSON stub/lspatch/error, staging input, alur Mode A/B (fake JNI+signer), asset hilang, sign gagal |
-| `ModMenuInjectViewModelTest` | 23 | dialog mode, gate API 28, Mode A/B, editor rules, preset, persist, retry, reset |
+| `ModMenuInjectViewModelTest` | 27 | dialog mode, gate API 28, Mode A/B, editor rules, preset, persist, retry, reset, self-demo Tinker (Mode A ditolak + gate, Mode B preset) |
 | `ModMenuChipLayoutTest` | 9 | keputusan StatusRow muat/tidak muat, label chip 1 baris, judul error |
 
-Rust: `cargo test` **123 tes** (naik dari 95; +28) — `axml` 7, `modbridge_injector` 21;
-`clippy -D warnings` bersih.
+Rust: `cargo test` **127 tes** (naik dari 95; +32) — `axml` 8, `modbridge_injector` 24
+(termasuk target terintegrasi: replace provider in-place, stub ditolak `authority_conflict`,
+padding 0xD935 konsisten + 16 KB aligned); `clippy -D warnings` bersih.
 
 ### Limitasi jujur (rev G.1)
 
