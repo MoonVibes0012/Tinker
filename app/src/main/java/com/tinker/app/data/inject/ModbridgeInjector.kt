@@ -109,10 +109,13 @@ class ModbridgeInjector(
     fun injectStub(apkPath: String, label: String): InjectOutcome {
         val providerDex = prepareProviderDex() ?: return missingAsset(PROVIDER_DEX_ASSET)
         val keystore = env.readAsset(ModuleSigner.KEYSTORE_ASSET) ?: return missingKeystore()
+        val staged = stageInput(apkPath) ?: return inputUnreadable(apkPath)
         val raw = try {
-            injectStubFn(apkPath, label, providerDex.absolutePath)
+            injectStubFn(staged.absolutePath, label, providerDex.absolutePath)
         } catch (t: Throwable) {
             return InjectOutcome.Failure("panic", "Injeksi gagal: ${t.message ?: t.javaClass.simpleName}", t.javaClass.name, InjectOutcome.STAGE_INJECT)
+        } finally {
+            runCatching { staged.delete() }
         }
         return when (val parsed = ModbridgeInjectBridge.parse(raw)) {
             is InjectBridgeResult.Error -> InjectOutcome.Failure(parsed.code, parsed.message, parsed.detail, InjectOutcome.STAGE_INJECT)
@@ -169,11 +172,14 @@ class ModbridgeInjector(
             return InjectOutcome.Failure("io_error", "rules.json tidak bisa ditulis ke cache.", t.message, InjectOutcome.STAGE_PREPARE)
         }
         val keystore = env.readAsset(ModuleSigner.KEYSTORE_ASSET) ?: return missingKeystore()
+        val staged = stageInput(apkPath) ?: return inputUnreadable(apkPath)
 
         val raw = try {
-            injectLspatchFn(apkPath, moduleApk.absolutePath, rulesFile.absolutePath, lspatchDir.absolutePath, providerDex.absolutePath)
+            injectLspatchFn(staged.absolutePath, moduleApk.absolutePath, rulesFile.absolutePath, lspatchDir.absolutePath, providerDex.absolutePath)
         } catch (t: Throwable) {
             return InjectOutcome.Failure("panic", "Injeksi gagal: ${t.message ?: t.javaClass.simpleName}", t.javaClass.name, InjectOutcome.STAGE_INJECT)
+        } finally {
+            runCatching { staged.delete() }
         }
         return when (val parsed = ModbridgeInjectBridge.parse(raw)) {
             is InjectBridgeResult.Error -> InjectOutcome.Failure(parsed.code, parsed.message, parsed.detail, InjectOutcome.STAGE_INJECT)
@@ -212,6 +218,32 @@ class ModbridgeInjector(
     }
 
     // ── Persiapan berkas kerja ──────────────────────────────────────────────
+
+    /**
+     * Salin APK sumber ke cache kerja. APK app terpasang ada di `/data/app/...`
+     * (tidak bisa ditulis), sedangkan injector Rust menulis APK unsigned di
+     * folder yang sama dengan input — jadi input selalu di-stage dulu.
+     */
+    private fun stageInput(apkPath: String): File? {
+        val src = File(apkPath)
+        if (!src.isFile) return null
+        if (!ensureWorkDir()) return null
+        val staged = File(env.workDir, "input-${System.nanoTime()}.apk")
+        return try {
+            src.inputStream().use { input -> staged.outputStream().use { out -> input.copyTo(out) } }
+            staged
+        } catch (t: Throwable) {
+            runCatching { staged.delete() }
+            null
+        }
+    }
+
+    private fun inputUnreadable(apkPath: String): InjectOutcome.Failure = InjectOutcome.Failure(
+        code = "io_error",
+        message = "APK sumber tidak bisa dibaca atau disalin ke cache.",
+        detail = apkPath,
+        stage = InjectOutcome.STAGE_PREPARE,
+    )
 
     private fun prepareProviderDex(): File? = prepareFile(PROVIDER_DEX_ASSET, "modbridge_provider.dex")
 

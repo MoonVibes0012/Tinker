@@ -96,17 +96,26 @@ class ModbridgeInjectorTest {
         return f.absolutePath
     }
 
+    private fun sourceApk(name: String = "picked.apk"): String {
+        val f = File(tmp.root, name)
+        f.writeBytes("SOURCE-APK".toByteArray())
+        return f.absolutePath
+    }
+
     // ── Mode A ──────────────────────────────────────────────────────────────
 
     @Test fun stub_flow_prepares_asset_calls_native_signs_and_deletes_unsigned() {
         val assets = fullAssets()
         val env = FakeEnv(File(tmp.root, "work"), assets)
         var captured: Triple<String, String, String>? = null
+        var stagedBytesAtCall: String? = null
         val unsigned = unsignedFile("unsigned-stub.apk")
+        val source = sourceApk()
         val injector = ModbridgeInjector(
             env = env,
             injectStubFn = { apk, label, dex ->
                 captured = Triple(apk, label, dex)
+                stagedBytesAtCall = File(apk).readText()
                 JSONObject()
                     .put("ok", true).put("mode", "stub").put("unsigned_path", unsigned)
                     .put("package", "com.example.demo").put("authority", "com.example.demo.tinker.modbridge")
@@ -117,7 +126,7 @@ class ModbridgeInjectorTest {
             },
             signFn = fakeSigner(),
         )
-        val outcome = injector.injectStub("/cache/picked.apk", "Demo App")
+        val outcome = injector.injectStub(source, "Demo App")
         val s = (outcome as InjectOutcome.Success).summary
         assertEquals(InjectMode.STUB, s.mode)
         assertEquals("Demo App", s.label)
@@ -133,13 +142,31 @@ class ModbridgeInjectorTest {
         assertTrue(s.signedPath.contains("signed-unsigned-stub.apk"))
         assertTrue(File(s.signedPath).isFile)
         assertEquals("UNSIGNED-APK".toByteArray().size + 6L, s.outputBytes)
-        // Provider dex dari asset disalin ke cache lalu path-nya dikirim ke native.
+        // APK sumber di-stage ke cache kerja lalu path salinannya dikirim ke native.
         val (apk, label, dexPath) = captured!!
-        assertEquals("/cache/picked.apk", apk)
+        assertTrue(File(apk).name.startsWith("input-"))
+        assertEquals(env.workDir.absolutePath, File(apk).parentFile.absolutePath)
+        assertEquals("SOURCE-APK", stagedBytesAtCall)
         assertEquals("Demo App", label)
         assertEquals("dex\n035\u0000PROVIDER", File(dexPath).readText())
-        // Berkas unsigned dihapus setelah signing.
+        // Berkas unsigned dihapus setelah signing; input staged & sumber tetap ada.
         assertFalse(File(unsigned).exists())
+        assertFalse(File(apk).exists())
+        assertTrue(File(source).isFile)
+    }
+
+    @Test fun stub_missing_source_apk_returns_io_error_before_native() {
+        val env = FakeEnv(File(tmp.root, "work-missing"), fullAssets())
+        var called = false
+        val injector = ModbridgeInjector(
+            env = env,
+            injectStubFn = { _, _, _ -> called = true; "{}" },
+            signFn = fakeSigner(),
+        )
+        val f = injector.injectStub(File(tmp.root, "tidak-ada.apk").absolutePath, "X") as InjectOutcome.Failure
+        assertEquals("io_error", f.code)
+        assertEquals(InjectOutcome.STAGE_PREPARE, f.stage)
+        assertFalse(called)
     }
 
     @Test fun stub_missing_asset_returns_asset_missing_before_native() {
@@ -152,7 +179,7 @@ class ModbridgeInjectorTest {
             injectStubFn = { _, _, _ -> called = true; "{}" },
             signFn = fakeSigner(),
         )
-        val f = injector.injectStub("/x.apk", "X") as InjectOutcome.Failure
+        val f = injector.injectStub(sourceApk("missing-asset.apk"), "X") as InjectOutcome.Failure
         assertEquals("asset_missing", f.code)
         assertEquals(InjectOutcome.STAGE_PREPARE, f.stage)
         assertFalse(called)
@@ -165,7 +192,7 @@ class ModbridgeInjectorTest {
             injectStubFn = { _, _, _ -> """{"ok":false,"code":"authority_conflict","message":"sudah ada","detail":"d"}""" },
             signFn = fakeSigner(),
         )
-        val f = injector.injectStub("/x.apk", "X") as InjectOutcome.Failure
+        val f = injector.injectStub(sourceApk("conflict.apk"), "X") as InjectOutcome.Failure
         assertEquals("authority_conflict", f.code)
         assertEquals("sudah ada", f.message)
         assertEquals("d", f.detail)
@@ -182,7 +209,7 @@ class ModbridgeInjectorTest {
             },
             signFn = { _, _ -> SignResult.Error("kunci rusak", "detail sign") },
         )
-        val f = injector.injectStub("/x.apk", "X") as InjectOutcome.Failure
+        val f = injector.injectStub(sourceApk("signfail.apk"), "X") as InjectOutcome.Failure
         assertEquals("sign_failed", f.code)
         assertEquals(InjectOutcome.STAGE_SIGN, f.stage)
         assertEquals("detail sign", f.detail)
@@ -196,11 +223,15 @@ class ModbridgeInjectorTest {
         var capturedRules: File? = null
         var capturedDir: File? = null
         var capturedModule: String? = null
+        var capturedApk: String? = null
         val unsigned = unsignedFile("unsigned-lsp.apk")
+        val source = sourceApk("picked-lsp.apk")
         val injector = ModbridgeInjector(
             env = env,
             injectLspatchFn = { apk, module, rules, dir, dex ->
-                assertEquals("/cache/picked.apk", apk)
+                assertTrue(File(apk).name.startsWith("input-"))
+                assertEquals("SOURCE-APK", File(apk).readText())
+                capturedApk = apk
                 capturedModule = module
                 capturedRules = File(rules)
                 capturedDir = File(dir)
@@ -217,7 +248,7 @@ class ModbridgeInjectorTest {
             },
             signFn = fakeSigner(),
         )
-        val outcome = injector.injectLspatch("/cache/picked.apk", "Tinker", SelfDemoPreset.rules())
+        val outcome = injector.injectLspatch(source, "Tinker", SelfDemoPreset.rules())
         val s = (outcome as InjectOutcome.Success).summary
         assertEquals(InjectMode.LSPATCH, s.mode)
         assertEquals(2, s.toggles)
@@ -229,6 +260,7 @@ class ModbridgeInjectorTest {
         assertEquals("classes3.dex", s.dexEntry)
         assertTrue(File(s.signedPath).isFile)
         assertFalse(File(unsigned).exists())
+        assertFalse(File(capturedApk!!).exists())
         // rules.json di cache memuat rules + schema (nama "Tinker (LSPatch)").
         val rulesRoot = JSONObject(capturedRules!!.readText())
         assertEquals(2, rulesRoot.getJSONArray("rules").length())
@@ -253,7 +285,7 @@ class ModbridgeInjectorTest {
             injectLspatchFn = { _, _, _, _, _ -> called = true; "{}" },
             signFn = fakeSigner(),
         )
-        val f = injector.injectLspatch("/x.apk", "X", emptyList()) as InjectOutcome.Failure
+        val f = injector.injectLspatch(sourceApk("empty-rules.apk"), "X", emptyList()) as InjectOutcome.Failure
         assertEquals("rules_invalid", f.code)
         assertFalse(called)
     }
@@ -267,7 +299,7 @@ class ModbridgeInjectorTest {
             injectLspatchFn = { _, _, _, _, _ -> "{}" },
             signFn = fakeSigner(),
         )
-        val f = injector.injectLspatch("/x.apk", "X", SelfDemoPreset.rules()) as InjectOutcome.Failure
+        val f = injector.injectLspatch(sourceApk("no-lsp-assets.apk"), "X", SelfDemoPreset.rules()) as InjectOutcome.Failure
         assertEquals("asset_missing", f.code)
         assertEquals(InjectOutcome.STAGE_PREPARE, f.stage)
     }
@@ -279,7 +311,7 @@ class ModbridgeInjectorTest {
             injectLspatchFn = { _, _, _, _, _ -> throw IllegalStateException("boom") },
             signFn = fakeSigner(),
         )
-        val f = injector.injectLspatch("/x.apk", "X", SelfDemoPreset.rules()) as InjectOutcome.Failure
+        val f = injector.injectLspatch(sourceApk("panic.apk"), "X", SelfDemoPreset.rules()) as InjectOutcome.Failure
         assertEquals("panic", f.code)
         assertTrue(f.message.contains("boom"))
     }
