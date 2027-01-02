@@ -104,4 +104,18 @@ minSdk 26 aplikasi. Tidak ada permission berbahaya baru; tetap tanpa `QUERY_ALL_
   zipalign 16 KB, `unzip -t` — semua lulus.
 
 ## Hasil CI
-(lihat laporan akhir / commit `[docs]` lanjutan setelah run selesai)
+
+Run **Rev G.1** (workflow `android.yml`, `workflow_dispatch` pada `main`):
+
+- Commit: `2330784` — `[docs] RENCANA rev G.1: tandai rencana selesai + hasil CI menyusul`
+- Run: [#53265971055](https://github.com/prehutao1-wq/Tinker/actions/runs/53265971055) — status `completed`, conclusion **success**, **5/5 job hijau** (2027-01-02 07:25–07:27 UTC)
+- Job: `unit-test` (164955395772) · `build-module-opt` (164955395975) · `build-inject` (164955396032) · `build-native` (164955396059) · `build-apk` (164955646891)
+- Artifact:
+  - `tinker-revG1-debug-apk` — 12.433.013 byte (12,4 MB)
+  - `tinker-inject-assets` — 928.685 byte
+  - `tinker-module-opt` — 163.005 byte
+- Gate lokal saat Rev G.1: `cargo test` 127 lulus (100 lib + 2 + 13 + 12), clippy `-D warnings` bersih; `./gradlew --no-daemon testDebugUnitTest` 289 tes, 0 gagal.
+- PR upstream: tidak ada PR baru yang dibuka untuk rev ini (PR #2 tetap open sejak rev sebelumnya).
+
+Catatan: fork `prehutao1-wq/Tinker` tidak memicu workflow lewat `push`; run dipicu manual
+via `workflow_dispatch` (lihat `gh api -X POST .../actions/workflows/android.yml/dispatches -d '{"ref":"main"}'`).
