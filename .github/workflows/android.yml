@@ -326,9 +326,11 @@ jobs:
           "$CLI" lspatch "$WORK/target.apk" "$MODULE" "$WORK/rules.json" "$LSPDIR" "$DEX" > "$WORK/lsp.json"
           UNSIGNED_B="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] and d["mode"]=="lspatch" and d["module"]=="TinkerHookModule" and d["rules_applied"]==1 and d["hooks_active"]==1 and d["provider_real"] is True and d["android_min"]==28, d; print(d["unsigned_path"])' "$WORK/lsp.json")"
           LISTING_B="$(unzip -l "$UNSIGNED_B")"
-          for entry in classes.dex assets/lspatch/loader.dex assets/lspatch/metaloader.dex assets/lspatch/config.json assets/lspatch/modules/com.tinker.modbridge.hook.apk assets/lspatch/origin.apk assets/lspatch/so/arm64-v8a/liblspatch.so assets/tinker_modbridge/rules.json; do
+          # Catatan: metaloader LSPatch menjadi classes.dex root (bukan assets/lspatch/metaloader.dex).
+          for entry in classes.dex assets/lspatch/loader.dex assets/lspatch/config.json assets/lspatch/modules/com.tinker.modbridge.hook.apk assets/lspatch/origin.apk assets/lspatch/so/arm64-v8a/liblspatch.so assets/tinker_modbridge/rules.json; do
             echo "$LISTING_B" | grep -q " $entry$" || { echo "HILANG (Mode B): $entry"; exit 1; }
           done
+          unzip -p "$UNSIGNED_B" classes.dex | grep -aq "LSPAppComponentFactoryStub" || { echo "classes.dex bukan metaloader LSPatch"; exit 1; }
           "$BT/aapt2" dump xmltree "$UNSIGNED_B" --file AndroidManifest.xml > "$WORK/lsp-manifest.txt"
           grep -q "org.lsposed.lspatch.metaloader.LSPAppComponentFactoryStub" "$WORK/lsp-manifest.txt"
           grep -q "com.tinker.modbridge.inject.InjectedModbridgeProvider" "$WORK/lsp-manifest.txt"
@@ -351,6 +353,25 @@ jobs:
           set -e
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is False and d["code"]=="authority_conflict", d; print("authority_conflict OK")' "$WORK/conflict.json"
           test "$RC" -ne 0
+
+          # 7) Self-demo: Mode B pada APK Tinker asli (target terintegrasi) →
+          #    provider Modbridge asli diganti di tempat (tidak dobel) + schema rules.
+          cat > "$WORK/selfrules.json" <<'JSON'
+          {"v":1,"module":"TinkerHookModule","rules":[{"id":"rule_1","kind":"method_return","class":"com.tinker.app.modbridge.ModbridgeSelf","member":"resolveFastLogMonoDp","value_type":"int","value":16,"label":"Mono dp → 16"},{"id":"rule_2","kind":"field_set","class":"com.tinker.app.core.log.TinkerLog","member":"verboseEnabled","value_type":"bool","value":true,"label":"Verbose → true"}],"schema":{"v":1,"name":"Tinker (LSPatch)","injected":true,"stubs":false,"hooks_active":2,"toggles":[{"id":"rule_1","type":"int","label":"Mono dp → 16","default":16,"min":0,"max":32},{"id":"rule_2","type":"bool","label":"Verbose → true","default":true}]}}
+          JSON
+          "$CLI" lspatch "$APK_REAL" "$MODULE" "$WORK/selfrules.json" "$LSPDIR" "$DEX" > "$WORK/self.json"
+          UNSIGNED_S="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] and d["mode"]=="lspatch" and d["package"]=="com.tinker.app" and d["rules_applied"]==2 and d["hooks_active"]==2 and d["provider_real"] is True and any("provider diganti" in w for w in d["warnings"]), d; print(d["unsigned_path"])' "$WORK/self.json")"
+          "$BT/aapt2" dump xmltree "$UNSIGNED_S" --file AndroidManifest.xml > "$WORK/self-manifest.txt"
+          "$BT/aapt2" dump xmltree "$APK_REAL" --file AndroidManifest.xml > "$WORK/orig-manifest.txt"
+          test "$(grep -c 'E: provider' "$WORK/self-manifest.txt")" = "$(grep -c 'E: provider' "$WORK/orig-manifest.txt")" || { echo "jumlah provider berubah (harus sama: provider diganti di tempat)"; exit 1; }
+          test "$(grep -c 'InjectedModbridgeProvider' "$WORK/self-manifest.txt")" -ge 1 || { echo "provider suntikan tidak ada"; exit 1; }
+          test "$(grep -c 'modbridge.ModbridgeProvider' "$WORK/self-manifest.txt")" = "0" || { echo "provider asli masih terpasang"; exit 1; }
+          grep -q "hooks_active" "$WORK/self-manifest.txt" || { echo "schema rules tidak ada di meta-data"; exit 1; }
+          "$BT/apksigner" sign --ks "$KS" --ks-pass pass:tinker-module-debug --ks-key-alias tinker-module --key-pass pass:tinker-module-debug --out "$WORK/self-signed.apk" "$UNSIGNED_S"
+          "$BT/apksigner" verify "$WORK/self-signed.apk"
+          "$BT/zipalign" -c -P 16 -v 4 "$WORK/self-signed.apk" > /dev/null
+          unzip -t "$WORK/self-signed.apk" > /dev/null
+          echo "Self-demo Mode B (Tinker asli) OK: $UNSIGNED_S"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
