@@ -38,20 +38,6 @@ jobs:
             "$SDKMANAGER" "platforms;${ANDROID_PLATFORM}" "build-tools;${ANDROID_BUILD_TOOLS}" >/dev/null
           fi
 
-      - name: Download artifact aset injeksi (tinker-inject-assets)
-        uses: actions/download-artifact@v4
-        with:
-          name: tinker-inject-assets
-          path: inject-artifact
-
-      - name: Pasang aset injeksi ke assets (lspatch + modbridge/inject)
-        run: |
-          mkdir -p app/src/main/assets
-          cp -r inject-artifact/lspatch app/src/main/assets/lspatch
-          mkdir -p app/src/main/assets/modbridge
-          cp -r inject-artifact/modbridge/inject app/src/main/assets/modbridge/inject
-          ls -la app/src/main/assets/lspatch app/src/main/assets/modbridge/inject
-
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit tests
@@ -278,6 +264,77 @@ jobs:
             echo "$LISTING" | grep -q " $entry\$" || { echo "HILANG: $entry"; exit 1; }
           done
           echo "$LISTING" | grep -E "assets/modules/"
+
+      - name: Validasi end-to-end injector Suntik SDK (Mode A + Mode B + re-sign apksigner)
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}"
+          ANDROID_JAR="$ANDROID_HOME/platforms/${ANDROID_PLATFORM}/android.jar"
+          WORK="$(mktemp -d)"
+          echo "WORK=$WORK"
+
+          # 1) inject_cli (host) — binary yang sama dengan JNI di APK.
+          cargo build --release --example inject_cli --manifest-path native/rust/Cargo.toml
+          CLI="native/rust/target/release/examples/inject_cli"
+          test -x "$CLI"
+
+          DEX="app/src/main/assets/modbridge/inject/modbridge_provider.dex"
+          MODULE="app/src/main/assets/modbridge/inject/tinker_hook_module.apk"
+          LSPDIR="app/src/main/assets/lspatch"
+          KS="app/src/main/assets/signing/tinker-module-signer.p12"
+
+          # 2) Target dummy (aapt2 link) — app tanpa Modbridge SDK.
+          cat > "$WORK/AndroidManifest.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.citarget" android:versionCode="1" android:versionName="1.0">
+              <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+              <application android:label="CI Target" />
+          </manifest>
+          XML
+          "$BT/aapt2" link -o "$WORK/target.apk" --manifest "$WORK/AndroidManifest.xml" -I "$ANDROID_JAR" --min-sdk-version 26 --target-sdk-version 35
+
+          # 3) Mode A — Stub Provider.
+          "$CLI" stub "$WORK/target.apk" "CI Target" "$DEX" > "$WORK/stub.json"
+          UNSIGNED_A="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] and d["mode"]=="stub" and d["toggles"]==1 and d["dex_entry"]=="classes.dex", d; print(d["unsigned_path"])' "$WORK/stub.json")"
+          unzip -l "$UNSIGNED_A" | grep -q " classes.dex$"
+          "$BT/aapt2" dump xmltree "$UNSIGNED_A" --file AndroidManifest.xml > "$WORK/stub-manifest.txt"
+          grep -q "com.tinker.modbridge.inject.InjectedModbridgeProvider" "$WORK/stub-manifest.txt"
+          grep -q "com.example.citarget.tinker.modbridge" "$WORK/stub-manifest.txt"
+          grep -q "com.tinker.modbridge.schema" "$WORK/stub-manifest.txt"
+          echo "Mode A OK: $UNSIGNED_A"
+
+          # 4) Mode B — LSPatch Hook (rules.json embedded).
+          cat > "$WORK/rules.json" <<'JSON'
+          {"v":1,"module":"TinkerHookModule","rules":[{"id":"rule_1","kind":"method_return","class":"com.example.citarget.Main","member":"answer","value_type":"int","value":16,"label":"answer → 16"}],"schema":{"v":1,"name":"CI Target (LSPatch)","injected":true,"stubs":false,"hooks_active":1,"toggles":[{"id":"rule_1","type":"int","label":"answer → 16","default":16,"min":0,"max":32}]}}
+          JSON
+          "$CLI" lspatch "$WORK/target.apk" "$MODULE" "$WORK/rules.json" "$LSPDIR" "$DEX" > "$WORK/lsp.json"
+          UNSIGNED_B="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] and d["mode"]=="lspatch" and d["module"]=="TinkerHookModule" and d["rules_applied"]==1 and d["hooks_active"]==1 and d["provider_real"] is True and d["android_min"]==28, d; print(d["unsigned_path"])' "$WORK/lsp.json")"
+          LISTING_B="$(unzip -l "$UNSIGNED_B")"
+          for entry in classes.dex assets/lspatch/loader.dex assets/lspatch/metaloader.dex assets/lspatch/config.json assets/lspatch/modules/com.tinker.modbridge.hook.apk assets/lspatch/origin.apk assets/lspatch/so/arm64-v8a/liblspatch.so assets/tinker_modbridge/rules.json; do
+            echo "$LISTING_B" | grep -q " $entry$" || { echo "HILANG (Mode B): $entry"; exit 1; }
+          done
+          "$BT/aapt2" dump xmltree "$UNSIGNED_B" --file AndroidManifest.xml > "$WORK/lsp-manifest.txt"
+          grep -q "org.lsposed.lspatch.metaloader.LSPAppComponentFactoryStub" "$WORK/lsp-manifest.txt"
+          grep -q "com.tinker.modbridge.inject.InjectedModbridgeProvider" "$WORK/lsp-manifest.txt"
+          grep -q "minSdkVersion(0x0101020c)=28" "$WORK/lsp-manifest.txt"
+          unzip -p "$UNSIGNED_B" assets/lspatch/origin.apk > "$WORK/origin.apk"
+          unzip -l "$WORK/origin.apk" | grep -q " assets/tinker_modbridge/rules.json$"
+          echo "Mode B OK: $UNSIGNED_B"
+
+          # 5) Re-sign p12 Tinker (apksigner) + verifikasi — jalur yang sama dengan ModuleSigner.
+          "$BT/apksigner" sign --ks "$KS" --ks-pass pass:tinker-module-debug --ks-key-alias tinker-module --key-pass pass:tinker-module-debug --out "$WORK/lsp-signed.apk" "$UNSIGNED_B"
+          "$BT/apksigner" verify --verbose "$WORK/lsp-signed.apk" | head -8
+          "$BT/zipalign" -c -P 16 -v 4 "$WORK/lsp-signed.apk" > /dev/null && echo "zipalign 16 KB OK"
+          unzip -t "$WORK/lsp-signed.apk" > /dev/null && echo "ZIP hasil bisa dibuka ulang OK"
+
+          # 6) APK nyata (Tinker) sudah punya authority Modbridge → wajib authority_conflict.
+          APK_REAL="$(ls app/build/outputs/apk/debug/*.apk | head -1)"
+          set +e
+          "$CLI" stub "$APK_REAL" "Tinker" "$DEX" > "$WORK/conflict.json"
+          RC=$?
+          set -e
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is False and d["code"]=="authority_conflict", d; print("authority_conflict OK")' "$WORK/conflict.json"
+          test "$RC" -ne 0
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
