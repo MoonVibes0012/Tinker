@@ -311,6 +311,61 @@ Setelah tiap push, lapor 1–2 kalimat: `Pushed [scope] message — CI: X`.
 - **CI fork** dipicu manual via `workflow_dispatch` setiap push. Laporan akhir memuat head,
   link run CI fork, status PR #1.
 
+## Catatan rev G.1 (Suntik SDK — stub + LSPatch hook)
+
+Basis: Rev G head `e1fe874` (fork `prehutao1-wq/Tinker`, PR #2). 11 commit kecil scoped
+di atas basis (lihat `RENCANA/2027-01-02-rev-g1-suntik-sdk.md`).
+
+- **Aset injeksi** (`tools/build-inject-assets.sh`, job CI `build-inject` → artifact
+  `tinker-inject-assets`): ekstrak `metaloader.dex`, `loader.dex`, `so/<abi>/liblspatch.so`
+  dari jar LSPatch v0.6-398 resmi (sha256 dipin); `javac -source 8 -target 8` + `d8
+  --min-api 26` provider Java → `assets/modbridge/inject/modbridge_provider.dex`; modul
+  `TinkerHookModule` (javac vs stub Xposed compile-only + d8 + `aapt2 link`) →
+  `tinker_hook_module.apk` + `.dex`. Output gitignored; `unit-test` TIDAK butuh aset ini,
+  `build-apk` menyalinnya sebelum `assembleDebug`.
+- **Rust `axml.rs`**: parser/editor/serializer AXML biner (string pool UTF-8, resource map,
+  attr android/plain, helper `find_start`/`set_attr`/`add_child`, `inspect` → `ManifestInfo`)
+  + 7 tes roundtrip. **`modbridge_injector.rs`**: `inject_stub`, `inject_lspatch`,
+  `*_json`, `stub_schema_json`, `lspatch_config_json`, `base64_encode`; JNI
+  `injectStubProvider` / `injectLspatch`; `examples/inject_cli.rs` untuk validasi CI. 21 tes.
+- **Mode A**: manifest + `<provider>` `com.tinker.modbridge.inject.InjectedModbridgeProvider`
+  (authority `<pkg>.tinker.modbridge`, exported, tanpa permission — caller check UID di
+  provider) + `<meta-data>` schema stub (`injected:true, stubs:true`, toggle
+  `injected_flag`), dex `classes<N+1>.dex`/`classes.dex`, buang signature lama, tulis
+  `unsigned-<ts>.apk` di folder input → Kotlin re-sign p12 (ModuleSigner).
+- **Mode B**: outer APK = manifest (appComponentFactory `LSPAppComponentFactoryStub`,
+  debuggable=false, minSdk 28, meta-data `lspatch` base64 config, provider + schema dari
+  rules) + `classes.dex` metaloader + `assets/lspatch/{config.json,loader.dex,so/<abi>/
+  liblspatch.so STORED align 16K,modules/com.tinker.modbridge.hook.apk,origin.apk STORED}`
+  + `assets/tinker_modbridge/rules.json`. Dex/signature asli hanya di dalam `origin.apk`.
+- **Modul** `native/inject-module/.../TinkerHookModule.java`: `IXposedHookLoadPackage`,
+  baca rules dari `ZipFile(appInfo.sourceDir)`, `method_return` via
+  `XposedBridge.hookAllMethods` + `setResult`, `field_set` via `XposedHelpers` (+ tulis ulang
+  dari prefs sebelum tiap method), nilai dibaca dari SharedPreferences `tinker_hook_config`
+  tiap invocation (real-time, Opsi A).
+- **Kotlin `data/inject/`**: `HookRule`/`HookRules`/`SelfDemoPreset` (validasi, schema per
+  rule, `rules.json` = `{v,module,rules,schema}`, store `{v,rules}`), `HookRuleStore`
+  (`filesDir/modmenu/modmenu_hookrules_<pkg>.json`, Mutex, atomic tmp+rename),
+  `ModbridgeInjectBridge` (parse JSON native), `ModbridgeInjector` (stage APK sumber ke
+  `cacheDir/modmenu-inject/` → JNI → `ModuleSigner` → hapus unsigned; `InjectEnv` untuk
+  fake di JVM). `ModbridgeSchema` + `injected/stubs/hooksActive` + `injectedStatusLabel()`.
+- **UI**: `InjectUiState` (Closed/ChooseMode/EditRules/Running/InjectedReady/Failed) di
+  `ModMenuUiState`; `ModMenuInjectUi.kt` (dialog mode + gate API 28, `RulesEditorCard`,
+  `InjectRunningCard`, `InjectReadyCard`, `InjectErrorCard` pola Rev E.1);
+  `ModMenuScreen` wiring + SAF `CreateDocument` "Simpan APK (.apk)" + `modmenu-inject/` di
+  FileProvider. Tombol utama target tanpa SDK = "Suntik SDK (paksa)", sekunder = "Salin SDK
+  (manual)". `InstalledScan.sourceApkPath/splitApks` dari `ApplicationInfo.sourceDir`.
+- **Fix chip**: `TChip` maxLines=1/softWrap=false/ellipsis; `ModMenuStatusRow.kt` —
+  `StatusRow` (SubcomposeLayout: teks `weight(1f)` + chip, atau chip turun baris bila tidak
+  muat) + `StatusRowLayout.chipFitsBesideText` (murni, diuji) + `ModMenuChips` label.
+  FlowRow untuk baris chip-saja. Tidak ada `@Preview` (tak ada `ui-tooling-preview` di
+  cache/CI); keputusan layout diuji JVM.
+- **Gate lokal**: `cargo test` 123 (96 lib + 2 + 13 + 12), clippy bersih;
+  `./gradlew --no-daemon testDebugUnitTest` 285 (naik dari 222; +63). CI 5 job; `build-apk`
+  menambah langkah validasi end-to-end `inject_cli` (target dummy Mode A/B → cek manifest
+  via aapt2 → `apksigner` sign/verify → `authority_conflict` di APK Tinker). Artifact
+  `tinker-revG1-debug-apk`.
+
 ## Dokumen pendamping
 
 - `KNOWLEDGE_GRAPH.md` — peta komponen, edge, ADR, dan batas (snapshot 29 Des 2026).

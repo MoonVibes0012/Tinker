@@ -46,6 +46,7 @@ Tiga fitur: **Rustify** (analisis APK → blueprint Rust), **FastLog** (logcat v
 │       │   ├── data/logcat/             # LogcatBridge (JSON batch), LogcatReader (ProcessBuilder external, SAF import, probe READ_LOGS), TinkerLogPump
 │       │   ├── data/prefs/               # PrefsStore (DataStore)
 │       │   ├── data/submodule/          # rev F: ModuleSigner (apksig), SubmoduleBridge (JSON), ModuleCatalog, SubmoduleApk, SubmoduleEnv
+│       │   ├── data/inject/             # rev G.1: HookRule/HookRules/SelfDemoPreset, HookRuleStore, ModbridgeInjectBridge, ModbridgeInjector
 │       │   ├── feature/home/            # HomeScreen, HomeViewModel, HomeUiState
 │       │   ├── feature/rustify/         # RustifyScreen, ViewModel, UiState (T1)
 │       │   ├── feature/fastlog/         # FastLogScreen, ViewModel, UiState, LogEntry/LogStats
@@ -58,8 +59,11 @@ Tiga fitur: **Rustify** (analisis APK → blueprint Rust), **FastLog** (logcat v
 │       └── src/test/...                 # unit test JVM (146 tes)
 ├── native/rust/                         # crate Rust (cargo-ndk → libtinker_native.so)
 ├── native/rust-modules/opt/             # rev F: crate cdylib libtinker_opt.so (modul prebuilt)
+├── native/inject-provider/              # rev G.1: Java provider Modbridge suntikan (InjectedModbridgeProvider)
+├── native/inject-module/                # rev G.1: modul LSPatch TinkerHookModule + stub Xposed compile-only
 ├── tools/build-modules.sh               # rev F: build modul opt + tulis module.json / --meta
-└── THIRD_PARTY_NOTICES.md               # lisensi font (SIL OFL 1.1)
+├── tools/build-inject-assets.sh         # rev G.1: LSPatch v0.6 loader + provider dex + modul hook dex
+└── THIRD_PARTY_NOTICES.md               # lisensi font (SIL OFL 1.1) + LSPatch (GPL-3.0)
 ```
 
 **Kenapa feature-based**: 4 fitur, 1 folder per fitur — gampang dicari/diubah.
@@ -108,13 +112,30 @@ di-commit** (`.gitignore`); CI yang membangunnya (job `build-module-opt` → art
 `tinker-module-opt`) lalu job `build-apk` menyalinnya ke `assets/modules/arm64-v8a/` dan
 menulis ulang `module.json` dengan ukuran + sha256 nyata sebelum `assembleDebug`.
 
+### Aset injeksi "Suntik SDK" (rev G.1)
+
+```bash
+./tools/build-inject-assets.sh    # butuh ANDROID_HOME (build-tools 35.0.0, platform android-35) + curl + python3
+                                  # unduh jar LSPatch v0.6-398 resmi (sha256 dipin) → app/src/main/assets/lspatch/
+                                  # javac+d8 provider  → app/src/main/assets/modbridge/inject/modbridge_provider.dex
+                                  # javac+d8+aapt2 modul → app/src/main/assets/modbridge/inject/tinker_hook_module.apk
+```
+
+Semua output gitignored; CI job `build-inject` yang membangunnya (artifact
+`tinker-inject-assets`) lalu `build-apk` menyalinnya ke `app/src/main/assets/` sebelum
+`assembleDebug`. `LSPATCH_JAR=/path/jar` melewati unduhan (offline).
+
 ### CI (cara utama build APK)
 
 Push ke `main` → GitHub Actions menjalankan `unit-test`, `build-native`,
-`build-module-opt`, lalu `build-apk` (needs ketiganya).
-Artifact **`tinker-revF-debug-apk`** bisa di-download dari halaman run Actions
-(APK debug ±10 MB — Compose debug dex + 3 variable font; release/R8 belum diaktifkan).
-Artifact modul: **`tinker-module-opt`** (`libtinker_opt.so` arm64-v8a).
+`build-module-opt`, `build-inject`, lalu `build-apk` (needs keempatnya).
+Artifact **`tinker-revG1-debug-apk`** bisa di-download dari halaman run Actions
+(APK debug — Compose debug dex + 3 variable font + aset injeksi; release/R8 belum diaktifkan).
+Artifact modul: **`tinker-module-opt`** (`libtinker_opt.so` arm64-v8a); artifact aset injeksi:
+**`tinker-inject-assets`** (`lspatch/` + `modbridge/inject/`). Job `build-apk` juga
+memvalidasi end-to-end injector: target dummy `aapt2 link` → Mode A + Mode B via
+`inject_cli` → cek manifest/entri ZIP → re-sign `apksigner` → verify; APK Tinker sendiri
+wajib `authority_conflict`.
 
 Catatan fork: push ke `main` fork tidak memicu workflow — dispatch manual:
 
@@ -739,13 +760,18 @@ Nilai disimpan di `SharedPreferences("tinker_modbridge")` lewat `ModbridgeEngine
   `QUERY_ALL_PACKAGES`; Tinker sendiri di atas dengan chip "Demo") dan tab **APK file** (SAF
   `OpenDocument`, salin ke `cacheDir/modmenu/`, `getPackageArchiveInfo(GET_META_DATA)`).
   - Installed + bridge ada → "Modbridge terdeteksi — N toggle" + chip "Apply tersedia".
-  - Installed tanpa bridge → "App belum pakai Modbridge SDK" + tombol "Salin SDK".
+  - Installed tanpa bridge → "App belum pakai Modbridge SDK" + tombol utama **Suntik SDK
+    (paksa)** (rev G.1) + tombol sekunder "Salin SDK (manual)".
   - APK file + schema ada → "Preview: N toggle (schema only — install dulu untuk apply)" +
     tombol "Install dulu" (FileProvider `modmenu.files` → intent VIEW `application/vnd.android.package-archive` ke installer sistem).
-  - APK file tanpa schema → "APK belum punya Modbridge SDK" + tombol "Salin SDK".
+  - APK file tanpa schema → "APK belum punya Modbridge SDK" + tombol utama **Suntik SDK
+    (paksa)** + tombol sekunder "Salin SDK (manual)".
   - APK file: verifikasi signature (`GET_SIGNING_CERTIFICATES` API 28+ /
-    `GET_SIGNATURES` API 26–27, SHA-256 cert dibanding cert Tinker) → cocok / "Signature
-    berbeda — apply mungkin ditolak".
+    `GET_SIGNATURES` API 26–27, SHA-256 cert dibanding cert Tinker) → chip "Signature
+    cocok" / "Signature berbeda".
+  - Chip status (Apply tersedia / Preview only / Injected stub / LSPatch hook / Demo / …)
+    selalu 1 baris utuh; baris status pakai `StatusRow` (teks `weight(1f)`, chip turun ke
+    baris baru bila ruang sempit) — lihat §Chip status rev G.1.
 - **Kartu Mode** — 3 chip: **Auto discover** (default schema), **Preset** (tersimpan per
   target di `filesDir/modmenu/modmenu_presets_<pkg>.json`), **Custom** (template Verbose /
   Performance / Minimal dari `assets/modbridge/templates.json`, match by id; toggle yang
@@ -830,6 +856,187 @@ Rust tidak disentuh: `cargo test` 95 (native) + 5 (opt), `clippy -D warnings` te
 - Signature APK non-installed dibandingkan dengan sertifikat Tinker yang sedang terpasang;
   kalau Tinker di-build ulang dengan kunci berbeda, pembanding ikut berubah.
 
+## Suntik SDK (paksa) — rev G.1
+
+**Framing jujur.** "Suntik SDK (paksa)" menambahkan dukungan Modbridge ke APK target yang
+**belum** memakai Modbridge SDK — tanpa menulis ulang bytecode app (bukan smali edit, bukan
+decompile penuh). Ada dua mode dengan konsekuensi berbeda:
+
+| | **Mode A — Stub Provider (cepat)** | **Mode B — LSPatch Hook (eksperimental, Android 9+)** |
+|---|---|---|
+| Isi suntikan | `classes<N+1>.dex` berisi `InjectedModbridgeProvider` + `<provider>` + `<meta-data>` schema + 1 toggle `injected_flag` | Loader LSPatch v0.6 (`classes.dex` metaloader + `assets/lspatch/loader.dex` + `liblspatch.so` 4 ABI + `origin.apk`) + modul `TinkerHookModule` + `rules.json` + provider Modbridge nyata |
+| Efek toggle | **Stub** — nilai tersimpan di SharedPreferences provider; app target tidak membacanya, perilaku tidak berubah | **Nyata** untuk toggle yang punya rule: nilai return method di-override / field di-set. Toggle tanpa rule tetap stub |
+| Syarat | APK valid (minSdk 26) | **Android 9+ (API 28+)** — gate di UI; minSdk target dinaikkan ke 28 bila lebih rendah |
+| Kapan dipakai | fallback cepat / perangkat < API 28 / hanya butuh provider untuk dibaca overlay | butuh efek nyata (self-demo: force verbose log / ukuran font mono FastLog) |
+
+**Peringatan bersama (kedua mode, tampil di dialog):** re-sign mengubah signature APK →
+**uninstall app asli dulu** (data app lama hilang), tidak bisa update dari Play, signature
+check bisa menolak. Hanya untuk app milik sendiri / uji coba pribadi.
+
+### Alur UI
+
+- Kartu Target, target tanpa SDK (`App belum pakai Modbridge SDK` / `APK belum punya
+  Modbridge SDK`) → tombol utama **Suntik SDK (paksa)** + tombol sekunder kecil **Salin SDK
+  (manual)** (untuk integrasi source; tidak berubah).
+- Tap → dialog mode: **Stub Provider (cepat)** (Mode A) / **LSPatch Hook (eksperimental,
+  Android 9+)** (Mode B). Di perangkat API < 28 Mode B nonaktif dengan teks "LSPatch butuh
+  Android 9+" + "LSPatch butuh Android 9+ (API 28) — perangkat ini API N"; Mode A tetap bisa.
+- Mode A → langsung injeksi (`Running` → `InjectedReady`). Mode B → editor rules dulu →
+  tombol "Suntik dengan N rule".
+- `InjectedReady(mode, signedPath, summary)`: kartu **APK HASIL SUNTIK** dengan chip mode
+  (`Injected stub` / `LSPatch hook`), ringkasan (paket, authority, dex, modul, ukuran,
+  verifikasi v1/v2, warning), tombol **Simpan APK (.apk)** via SAF `CreateDocument` dan
+  **Install APK hasil** (FileProvider `modmenu.files` → `cacheDir/modmenu-inject/`).
+  - Mode A: "Stub terpasang — toggle tidak mengubah perilaku app (mode stub)."
+  - Mode B: "N hook aktif — tiap rule jadi 1 toggle di Modbridge provider hasil suntikan."
+  - Keduanya: "Install ulang app asli: uninstall dulu lalu install APK hasil (data app lama
+    hilang)."
+- Gagal → kartu error pola Rev E.1: judul per kode + pesan + `Kode: … · tahap: … · mode: …`
+  + **Lihat detail** / **Salin detail** + **Coba lagi** (+ "Kembali ke editor rules" untuk
+  Mode B).
+- Target terpasang memakai `ApplicationInfo.sourceDir` (base.apk) sebagai sumber; app bundle
+  multi-APK diberi catatan "hanya base.apk yang disuntik". Tab APK file memakai salinan cache
+  hasil SAF. APK sumber selalu di-stage ke `cacheDir/modmenu-inject/` sebelum disuntik
+  (injector Rust menulis APK unsigned di folder input; `/data/app` read-only).
+- Setelah APK hasil di-install ulang dan target dipilih lagi: schema hasil suntikan terbaca
+  dari meta-data → chip status **Injected stub — N toggle (stub)** atau **LSPatch hook — N
+  hook aktif** (menggantikan "Apply tersedia"); overlay berjalan seperti target SDK biasa.
+
+### Mode A — Stub Provider
+
+- Sumber: `native/inject-provider/src/main/java/com/tinker/modbridge/inject/InjectedModbridgeProvider.java`
+  (Java murni) → `javac -source 8 -target 8` + `d8 --min-api 26` →
+  `assets/modbridge/inject/modbridge_provider.dex` (di-build `tools/build-inject-assets.sh`,
+  gitignored).
+- Authority `<pkg>.tinker.modbridge`; route `/ping`, `/schema`, `/toggles`,
+  `/toggles/<id>` (GET → MatrixCursor kolom `json`; PUT body `{"value":…}`; `call("put", …)`).
+  Caller check: `Binder.getCallingUid()` harus UID sendiri atau package `com.tinker.app` —
+  selain itu `SecurityException`.
+- Nilai disimpan bertipe di `SharedPreferences("tinker_hook_config")` provider
+  (bool/int/float/string); range int/float & enum divalidasi.
+- Schema stub: `{"v":1,"name":"<label>","injected":true,"stubs":true,"toggles":[{"id":"injected_flag","type":"bool","label":"Injected flag (stub)","default":false}]}`.
+- Injector Rust (`modbridge_injector.rs`, `inject_stub`): parse AXML manifest → sisipkan
+  `<provider android:name="com.tinker.modbridge.inject.InjectedModbridgeProvider"
+  android:authorities="<pkg>.tinker.modbridge" android:exported="true"/>` + `<meta-data
+  android:name="com.tinker.modbridge.schema" android:value="<schema>"/>` → tambah
+  `classes<N+1>.dex` (atau `classes.dex` bila belum ada) → buang signature lama
+  (`META-INF/{MANIFEST.MF,*.SF,*.RSA,*.DSA,*.EC}`) → tulis `unsigned-<ts>.apk` di cache
+  kerja → Kotlin re-sign p12 Tinker (`ModuleSigner`, v1+v2) → `ApkVerifier`.
+- Error JSON terstruktur: `not_apk`, `invalid_archive`, `already_injected`,
+  `authority_conflict`, `manifest_parse_error`, `dex_inject_failed`, `sign_failed`
+  (+ `io_error`, `zip_write_failed`).
+
+### Mode B — LSPatch Hook (Android 9+)
+
+- **Sumber & versi LSPatch**: LSPatch v0.6 release 398 (`jar-v0.6-398-release.jar`, sha256
+  `c179d884cb5dda151d6066320a2cf3658b4c15160306a0af2bd4c71faf6c3540`, lisensi GPL-3.0 —
+  lihat `THIRD_PARTY_NOTICES.md`). `tools/build-inject-assets.sh` mengunduh jar resmi itu di
+  CI (sha256 dipin), mengekstrak `metaloader.dex` (10.392 B), `loader.dex` (1.083.556 B),
+  `so/{armeabi-v7a,arm64-v8a,x86,x86_64}/liblspatch.so` ke `app/src/main/assets/lspatch/`
+  (gitignored — tidak di-commit). LSPatch tidak menyediakan API Android-side untuk patch
+  APK; karena itu injector-nya ditulis sendiri di Rust (`inject_lspatch`), mereplikasi
+  format keluaran CLI resmi (diverifikasi terhadap output CLI v0.6-398).
+- **Format APK hasil** (outer APK):
+  - `AndroidManifest.xml` hasil edit AXML:
+    `android:appComponentFactory="org.lsposed.lspatch.metaloader.LSPAppComponentFactoryStub"`,
+    `android:debuggable="false"`, `uses-sdk minSdkVersion=28` (dinaikkan bila perlu +
+    warning), `<meta-data android:name="lspatch" android:value="<base64 config JSON>"/>`,
+    plus `<provider>` `InjectedModbridgeProvider` + `<meta-data>` schema Modbridge dari rules.
+  - `classes.dex` = `metaloader.dex`; `assets/lspatch/config.json`
+    (`{"useManager":false,"debuggable":false,"overrideVersionCode":false,"sigBypassLevel":0,
+    "appComponentFactory":"<orig>","lspConfig":{"API_CODE":93,"VERSION_CODE":398,
+    "VERSION_NAME":"0.6","CORE_VERSION_CODE":7024,"CORE_VERSION_NAME":"1.9.2"}}`);
+    `assets/lspatch/loader.dex`; `assets/lspatch/modules/<modulePkg>.apk`;
+    `assets/lspatch/so/<abi>/liblspatch.so` (STORED, align 16 KB); `assets/lspatch/origin.apk`
+    (STORED — zip APK asli: manifest asli + dex asli + resources);
+    `assets/tinker_modbridge/rules.json` (embedded config).
+  - Dex asli + signature lama TIDAK ada di outer APK — runtime LSPatch mengekstrak
+    `origin.apk` ke cache dan memakainya sebagai `sourceDir`/classloader app.
+- **Modul `TinkerHookModule`** (`native/inject-module/`, package `com.tinker.modbridge.hook`):
+  implements `de.robv.android.xposed.IXposedHookLoadPackage` (`assets/xposed_init`), di-build
+  javac + d8 + aapt2 link → `tinker_hook_module.apk` + `tinker_hook_module.dex`
+  (`assets/modbridge/inject/`). Stub compile-only Xposed API (`native/inject-module/stubs/`)
+  hanya untuk kompilasi — kelas stub tidak ikut ke dex; runtime memakai kelas Xposed asli
+  dari `loader.dex` LSPatch (terverifikasi ada via `dexdump`).
+- **Cara kerja hook** (saat `handleLoadPackage` di proses target):
+  - Membaca `assets/tinker_modbridge/rules.json` dari `ZipFile(lpparam.appInfo.sourceDir)`.
+  - `method_return`: `XposedBridge.hookAllMethods(class, member, afterHookedMethod)` — bila
+    tipe return cocok dengan `value_type` rule → `param.setResult(nilai)`.
+  - `field_set`: `XposedHelpers.findField(class, member)`; field static di-set segera +
+    ditulis ulang dari prefs **sebelum setiap method class itu dipanggil**; field instance
+    di-set setelah semua constructor + ditulis ulang sebelum method (pada `thisObject`).
+  - Nilai toggle dibaca dari `SharedPreferences("tinker_hook_config")` (provider nyata di
+    proses target) **tiap kali** method dipanggil → perubahan dari overlay langsung berefek.
+- **Rules editor (Mode B)**: baris rule `[class] [method] [return type] [nilai]`
+  (`method_return`) atau `[class] [field] [type] [nilai]` (`field_set`); tipe nilai
+  `bool|int|float|string`; tambah/hapus/hapus semua; preview "N rule didefinisikan → N toggle
+  akan aktif di Modbridge provider hasil suntikan"; tersimpan per-target di
+  `filesDir/modmenu/modmenu_hookrules_<pkg>.json` (`HookRuleStore`); **Preset Self-demo**
+  built-in. Schema hasil suntikan: satu toggle per rule (`id = rule_1…`), bool→bool,
+  int→int rentang nilai±16, float→float rentang ±1.0, string→enum satu nilai (informatif —
+  schema v1 belum punya input teks di overlay).
+- **Self-demo hook** (target Tinker demo, `SelfDemoPreset`):
+  1. `rule_1` `method_return` `com.tinker.app.modbridge.ModbridgeSelf.resolveFastLogMonoDp`
+     → `16` (int) — ukuran font mono daftar log FastLog dipaksa 16 (terlihat di layar
+     FastLog Own).
+  2. `rule_2` `field_set` `com.tinker.app.core.log.TinkerLog.verboseEnabled` → `true` (bool)
+     — `TinkerLog.v()` ikut mencatat event verbose → muncul di FastLog Own live.
+  Keduanya method/field nyata di Rev G.1 (tidak berubah).
+- **Batasan jujur Mode B**: hook hanya berefek untuk method/field yang didefinisikan
+  rule-nya (bukan auto-detect); app dengan signature check / anti-tamper / proteksi lain bisa
+  menolak APK hasil re-sign atau mendeteksi LSPatch; toggle tanpa rule tetap stub; field
+  `final` / inlining JIT bisa membuat `field_set` tidak terlihat; hanya base.apk yang
+  disuntik (app bundle multi-APK tidak didukung penuh); `rules.json` di-embed statis (tidak
+  live-sync) — yang real-time adalah nilai toggle-nya.
+- **Real-time reaction**: Opsi A — config embedded + hook statis; modul membaca nilai toggle
+  dari provider sendiri (SharedPreferences `tinker_hook_config`) pada setiap invocation.
+
+### Chip status (fix rev G.1)
+
+- Bug HP: baris status "Modbridge terdeteksi — 2 toggle" + chip "Apply tersedia" terhimpit →
+  teks chip pecah vertikal ("App/ly/ters/edi/a") karena `Row { Text; TChip }` mengukur teks
+  non-weight dengan lebar penuh lalu chip mendapat sisa 0.
+- Fix: `TChip` selalu 1 baris (`maxLines=1`, `softWrap=false`, `overflow=Ellipsis`);
+  `StatusRow` (SubcomposeLayout) mengukur lebar natural teks + chip → muat: teks `weight(1f)`
+  + chip di kanan; tidak muat (layar sempit / font besar): chip pindah ke baris baru di bawah
+  teks. Semua baris chip-saja (tab target, mode, template, enum) memakai `FlowRow`.
+- Audit chip: Apply tersedia, Preview only, Belum pakai Modbridge SDK, Signature berbeda,
+  Demo, Injected stub, Hooks aktif, Hook rules — label dipusatkan di `ModMenuChips`.
+- Tidak ada infra UI-test/preview Compose di repo (tidak ada `androidTest` /
+  `ui-tooling-preview`); keputusan layout diuji JVM di `ModMenuChipLayoutTest`.
+
+### Tes rev G.1
+
+Kotlin JVM `./gradlew testDebugUnitTest` — **285 tes** (naik dari 222; +63):
+
+| Test | Jumlah | Fokus |
+|------|--------|-------|
+| `HookRulesTest` | 14 | validasi draft, id/label, schema per tipe, range, JSON rules/schema/store, preset Self-demo |
+| `HookRuleStoreTest` | 5 | nama berkas `modmenu_hookrules_<pkg>.json`, save/load per target, korup → kosong |
+| `ModbridgeInjectorTest` | 12 | bridge JSON stub/lspatch/error, staging input, alur Mode A/B (fake JNI+signer), asset hilang, sign gagal |
+| `ModMenuInjectViewModelTest` | 23 | dialog mode, gate API 28, Mode A/B, editor rules, preset, persist, retry, reset |
+| `ModMenuChipLayoutTest` | 9 | keputusan StatusRow muat/tidak muat, label chip 1 baris, judul error |
+
+Rust: `cargo test` **123 tes** (naik dari 95; +28) — `axml` 7, `modbridge_injector` 21;
+`clippy -D warnings` bersih.
+
+### Limitasi jujur (rev G.1)
+
+- Mode A = stub: toggle tersimpan tapi **tidak** mengubah perilaku app (UI menulis jujur).
+- Mode B butuh Android 9+ dan hanya berefek untuk method/field yang di-rule; app dengan
+  proteksi bisa menolak/mendeteksi (lihat di atas).
+- Injector hanya base.apk (split APK app bundle tidak ikut).
+- Tidak ada bypass IAP/DRM/lisensi, tidak ada memory scan/ptrace/root/hook native lintas-UID,
+  tidak ada network/telemetry, tidak ada auto-detect variabel hook.
+- Keystore sama dengan Rev F (personal/debug, bukan secret).
+
+### Beda dengan "Salin SDK (manual)"
+
+"Salin SDK (manual)" = integrasi source (snippet `assets/modbridge/sdk/`: provider +
+`observe()` + manifest) untuk app yang source-nya kamu punya. "Suntik SDK (paksa)" = injeksi
+pasca-build ke APK jadi (stub provider atau LSPatch hook) — tidak butuh source, tapi re-sign
+mengubah signature.
+
 ## Roadmap
 
 | Rev | Isi |
@@ -843,6 +1050,7 @@ Rust tidak disentuh: `cargo test` 95 (native) + 5 (opt), `clippy -D warnings` te
 | **E.1** ✅ | Hotfix T2 — descriptor kanonik di report T1, restore laporan tidak lagi menghapus `cachedApkPath` (tombol "Scaffold Rust" aktif setelah centang), hitungan terpilih + Batalkan pilihan, Ganti APK/back reset laporan + cache, state generate anti-nyangkut |
 | **F** ✅ | Submodul Rust — crate modul `tinker_opt` (`opt`) + artifact CI `tinker-module-opt`, inserter ZIP Rust (`insertModuleUnsigned`, `.so` STORED align 16 KB, buang signature lama, aturan ABI arm64-v8a), re-sign `apksig` v1+v2 dengan keystore personal debug, layar Submodul Rust + kartu ke-3 Home (`ic_module`) |
 | **G** ✅ | Mod Menu — overlay debug app sendiri: Modbridge SDK (ContentProvider permission signature + schema meta-data), self-provider Tinker (`verbose_log`, `fastlog_mono_dp`), layar 3 mode (Auto discover / Preset / Custom) + target Terpasang/APK, overlay FGS `specialUse` (FAB coral draggable + panel + edge handle + notifikasi), kartu ke-4 Home (`ic_mod_menu`) |
+| **G.1** ✅ | Suntik SDK (paksa) dua mode — Mode A Stub Provider (dex stub + provider + meta-data schema, re-sign p12) & Mode B LSPatch Hook v0.6 (Android 9+: loader LSPatch + `TinkerHookModule` + rules editor per-target + preset Self-demo + real-time on-invocation), AXML parser/editor Rust, fix chip status 1 baris (`StatusRow`), artifact `tinker-revG1-debug-apk` |
 
 > Catatan: rev D **tidak** menambah T2/T3, Room, network, atau menaikkan minSdk. Rev F =
 > Submodul Rust (bukan transpile T3 — T3 tetap belum dikerjakan). minSdk tetap 26; FastLog,
