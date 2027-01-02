@@ -153,6 +153,9 @@ pub const CODE_DEX_PATCH_FAILED: &str = "dex_patch_failed";
 pub const CODE_DEX_CHECKSUM_FAILED: &str = "dex_checksum_recompute_failed";
 
 const MAX_SMALL_ENTRY: u64 = 16 * 1024 * 1024;
+/// Rev G.2.1 fix: `classes*.dex` app nyata (mis. APK debug Tinker ~17 MB) bisa
+/// melebihi batas entry kecil — Mode C butuh batas khusus dex (128 MiB/entry).
+const MAX_DEX_ENTRY: u64 = 128 * 1024 * 1024;
 const LSPATCH_ABIS: [&str; 4] = ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"];
 
 // ── Error & JSON ─────────────────────────────────────────────────────────────
@@ -425,14 +428,23 @@ fn entry_names(archive: &mut ZipArchive<File>) -> Result<Vec<String>, InjectErro
 }
 
 fn read_small_entry(archive: &mut ZipArchive<File>, name: &str) -> Result<Option<Vec<u8>>, InjectError> {
+    read_entry_limited(archive, name, MAX_SMALL_ENTRY)
+}
+
+/// Rev G.2.1: baca entry `classes*.dex` dengan batas [MAX_DEX_ENTRY].
+fn read_dex_entry(archive: &mut ZipArchive<File>, name: &str) -> Result<Option<Vec<u8>>, InjectError> {
+    read_entry_limited(archive, name, MAX_DEX_ENTRY)
+}
+
+fn read_entry_limited(archive: &mut ZipArchive<File>, name: &str, limit: u64) -> Result<Option<Vec<u8>>, InjectError> {
     let mut entry = match archive.by_name(name) {
         Ok(e) => e,
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
         Err(e) => return Err(invalid_archive(format!("Entry {name} rusak."), e.to_string())),
     };
     let declared = entry.size();
-    if declared > MAX_SMALL_ENTRY {
-        return Err(invalid_archive(format!("Entry {name} terlalu besar."), format!("{declared} byte")));
+    if declared > limit {
+        return Err(invalid_archive(format!("Entry {name} terlalu besar."), format!("{declared} byte (maks {limit})")));
     }
     let mut buf = Vec::with_capacity(declared as usize);
     entry
@@ -1451,7 +1463,7 @@ pub fn inject_dex_patch(
     }
     let mut entries: Vec<crate::dex_patch::DexEntry> = Vec::with_capacity(dex_names.len());
     for (_, name) in &dex_names {
-        let bytes = read_small_entry(&mut archive, name)?.ok_or_else(|| {
+        let bytes = read_dex_entry(&mut archive, name)?.ok_or_else(|| {
             invalid_archive(format!("Entry {name} hilang saat dibaca ulang."), "dex_missing")
         })?;
         entries.push((name.clone(), bytes));
