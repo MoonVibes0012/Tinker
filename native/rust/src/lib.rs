@@ -5,11 +5,19 @@
 //! rev B.1: panic hook global — pesan + lokasi panic disimpan supaya JNI
 //! bisa mengembalikan detail ke UI (tanpa perlu `adb logcat`).
 //! rev C: `log_parser` (FastLog).
+//! rev F: `module_inserter` (Submodul Rust — sisip `.so` + metadata ke APK).
+//! rev G.1: `axml` + `modbridge_injector` (Suntik SDK paksa — Mode A stub, Mode B LSPatch).
+//! rev G.2: `dex_patch` — Mode C "Dex Patch" (Android 8–8.1): patch bytecode
+//! `method_return` + remap id table + recompute SHA-1/Adler32.
 
 pub mod apk_analyzer;
+pub mod axml;
 pub mod dex;
+pub mod dex_patch;
 pub mod jni_bridge;
 pub mod log_parser;
+pub mod modbridge_injector;
+pub mod module_inserter;
 pub mod scaffold_gen;
 
 use std::panic::PanicHookInfo;

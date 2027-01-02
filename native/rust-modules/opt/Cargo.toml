@@ -1,0 +1,22 @@
+[package]
+name = "tinker_opt"
+version = "0.1.0"
+edition = "2021"
+description = "Tinker Rust submodule 'opt' — prebuilt cdylib kecil: version, ping, checksum FNV-1a, fast-compare (bukan klaim speedup)"
+license = "MIT"
+
+[lib]
+name = "tinker_opt"
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21"
+
+[profile.release]
+# JANGAN `panic = "abort"`: JNI export menangkap panic supaya app pemuat
+# tidak ikut mati karena modul ini.
+panic = "unwind"
+opt-level = 3
+lto = "thin"
+strip = "symbols"
+codegen-units = 1

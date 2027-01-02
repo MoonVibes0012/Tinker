@@ -96,6 +96,24 @@ class TinkerLogTest {
     }
 
     @Test
+    fun `verbose events are suppressed unless verbose mode is enabled`() {
+        TinkerLog.v("Modbridge", "detail-1")
+        assertTrue(TinkerLog.snapshot().isEmpty())
+
+        TinkerLog.setVerbose(true)
+        TinkerLog.v("Modbridge", "detail-2")
+        TinkerLog.i("Modbridge", "penting")
+        val snap = TinkerLog.snapshot()
+        assertEquals(2, snap.size)
+        assertTrue(snap[0].contains(" V Modbridge: detail-2"))
+        assertTrue(snap[1].contains(" I Modbridge: penting"))
+
+        TinkerLog.setVerbose(false)
+        TinkerLog.v("Modbridge", "detail-3")
+        assertEquals(2, TinkerLog.snapshot().size)
+    }
+
+    @Test
     fun `ring is capped at MAX_LINES keeping the newest`() {
         repeat(TinkerLog.MAX_LINES + 25) { i -> TinkerLog.d("Ring", "baris-$i") }
         val snap = TinkerLog.snapshot()

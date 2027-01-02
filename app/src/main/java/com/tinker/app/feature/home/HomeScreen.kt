@@ -34,18 +34,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tinker.app.R
 import com.tinker.app.core.ui.primitives.TCard
+import com.tinker.app.core.ui.theme.AccentSoft
 import com.tinker.app.core.ui.theme.RadiusButton
 import com.tinker.app.core.ui.theme.Spacing
 
 /**
- * Home — wordmark "Tinker" + subtitle "oprek app-mu" + 2 kartu fitur (Rustify, FastLog)
- * + gear bottom-right → Settings.
+ * Home — wordmark "Tinker" + subtitle "oprek app-mu" + 4 kartu fitur
+ * (Rustify, FastLog, Submodul Rust rev F, Mod Menu rev G) + gear bottom-right → Settings.
  */
 @Composable
 fun HomeScreen(
     onOpenRustify: () -> Unit,
     onOpenFastLog: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSubmodule: () -> Unit,
+    onOpenModMenu: () -> Unit,
     viewModel: HomeViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -54,8 +57,13 @@ fun HomeScreen(
         onOpenRustify = onOpenRustify,
         onOpenFastLog = onOpenFastLog,
         onOpenSettings = onOpenSettings,
+        onOpenSubmodule = onOpenSubmodule,
+        onOpenModMenu = onOpenModMenu,
     )
 }
+
+/** Gaya visual kartu fitur di Home (ikon + warna tile). */
+private enum class HomeCardStyle { Rustify, FastLog, Submodule, ModMenu }
 
 @Composable
 private fun HomeContent(
@@ -63,6 +71,8 @@ private fun HomeContent(
     onOpenRustify: () -> Unit,
     onOpenFastLog: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSubmodule: () -> Unit,
+    onOpenModMenu: () -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -91,16 +101,27 @@ private fun HomeContent(
             Spacer(Modifier.height(Spacing.xl))
 
             state.features.forEachIndexed { index, card ->
-                val isRustify = card.id == "rustify"
+                val style = when (card.id) {
+                    "rustify" -> HomeCardStyle.Rustify
+                    "submodule" -> HomeCardStyle.Submodule
+                    "modmenu" -> HomeCardStyle.ModMenu
+                    else -> HomeCardStyle.FastLog
+                }
                 FeatureCardItem(
                     card = card,
-                    isRustify = isRustify,
-                    container = if (isRustify) {
+                    style = style,
+                    container = if (style == HomeCardStyle.Rustify) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
+                        // paper-2 untuk FastLog, Submodul Rust (rev F) & Mod Menu (rev G).
                         MaterialTheme.colorScheme.surfaceVariant
                     },
-                    onClick = if (isRustify) onOpenRustify else onOpenFastLog,
+                    onClick = when (style) {
+                        HomeCardStyle.Rustify -> onOpenRustify
+                        HomeCardStyle.FastLog -> onOpenFastLog
+                        HomeCardStyle.Submodule -> onOpenSubmodule
+                        HomeCardStyle.ModMenu -> onOpenModMenu
+                    },
                 )
                 if (index != state.features.lastIndex) {
                     Spacer(Modifier.height(Spacing.md))
@@ -129,7 +150,7 @@ private fun HomeContent(
 @Composable
 private fun FeatureCardItem(
     card: FeatureCard,
-    isRustify: Boolean,
+    style: HomeCardStyle,
     container: Color,
     onClick: () -> Unit,
 ) {
@@ -139,25 +160,42 @@ private fun FeatureCardItem(
         onClick = onClick,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val tileColor = when (style) {
+                // Rev F: tile ikon modul = ink (#1F2933) di atas kartu paper-2.
+                HomeCardStyle.Submodule -> MaterialTheme.colorScheme.onBackground
+                // Rev G: tile Mod Menu = accent-soft (#F4A261).
+                HomeCardStyle.ModMenu -> AccentSoft
+                else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
+            }
+            val tileSize = if (style == HomeCardStyle.ModMenu) 40.dp else 48.dp
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(RadiusButton))
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)),
+                    .size(tileSize)
+                    .clip(RoundedCornerShape(if (style == HomeCardStyle.ModMenu) 12.dp else RadiusButton))
+                    .background(tileColor),
                 contentAlignment = Alignment.Center,
             ) {
-                if (isRustify) {
-                    Image(
+                when (style) {
+                    HomeCardStyle.Rustify -> Image(
                         painter = painterResource(R.drawable.ic_sparkle),
                         contentDescription = null,
                         modifier = Modifier.size(32.dp),
                     )
-                } else {
-                    Icon(
+                    HomeCardStyle.FastLog -> Icon(
                         painter = painterResource(R.drawable.ic_log),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(26.dp),
+                    )
+                    HomeCardStyle.Submodule -> Image(
+                        painter = painterResource(R.drawable.ic_module),
+                        contentDescription = null,
+                        modifier = Modifier.size(26.dp),
+                    )
+                    HomeCardStyle.ModMenu -> Image(
+                        painter = painterResource(R.drawable.ic_mod_menu),
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }

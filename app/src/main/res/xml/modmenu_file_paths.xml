@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Hanya salinan APK target Mod Menu di cacheDir/modmenu (untuk tombol "Install dulu"). -->
+    <cache-path name="modmenu" path="modmenu/" />
+    <!-- Rev G.1: APK hasil "Suntik SDK (paksa)" di cacheDir/modmenu-inject (tombol "Install APK hasil"). -->
+    <cache-path name="modmenu_inject" path="modmenu-inject/" />
+</paths>

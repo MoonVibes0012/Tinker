@@ -38,6 +38,22 @@ jobs:
             "$SDKMANAGER" "platforms;${ANDROID_PLATFORM}" "build-tools;${ANDROID_BUILD_TOOLS}" >/dev/null
           fi
 
+      - name: Verifikasi keystore PKCS12 kompatibel BC Android (tanpa PBES2/PBKDF2)
+        run: |
+          set -euo pipefail
+          KS=app/src/main/assets/signing/tinker-module-signer.p12
+          python3 - "$KS" <<'PY'
+          import sys
+          b = open(sys.argv[1], 'rb').read()
+          for name, oid in [("PBES2", "2a864886f70d01050d"), ("PBKDF2", "2a864886f70d01050c")]:
+              assert bytes.fromhex(oid) not in b, f"OID {name} terlarang ada di keystore"
+          assert bytes.fromhex("2a864886f70d010c0103") in b, "PBE legacy 3DES tidak ada"
+          print("OID keystore OK: tanpa PBES2/PBKDF2, PBE 3DES ada")
+          PY
+          keytool -list -keystore "$KS" -storetype PKCS12 -storepass tinker-module-debug | grep -q tinker-module
+          curl -fsSL -o /tmp/bcprov-jdk18on-1.78.1.jar https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.78.1/bcprov-jdk18on-1.78.1.jar
+          java -cp /tmp/bcprov-jdk18on-1.78.1.jar tools/KeystoreCompatCheck.java "$KS" tinker-module-debug tinker-module
+
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit tests
@@ -82,10 +98,108 @@ jobs:
       - name: Build native (arm64-v8a, release)
         run: cd native/rust && cargo ndk -t arm64-v8a build --release
 
+  build-module-opt:
+    name: build-module-opt
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/rust-modules/opt
+
+      - name: Ensure Android NDK
+        run: |
+          if [ -z "${ANDROID_NDK_HOME:-}" ] && ! ls "$ANDROID_HOME"/ndk/* >/dev/null 2>&1; then
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            for i in 1 2 3; do
+              yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+              "$SDKMANAGER" "ndk;${ANDROID_NDK_VERSION}" >/dev/null 2>&1 && break
+              echo "NDK install attempt $i gagal — retry 20 s"; sleep 20
+            done
+          fi
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Clippy + tests (host) modul opt
+        run: |
+          cd native/rust-modules/opt
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
+      - name: Build modul opt (arm64-v8a, release → libtinker_opt.so)
+        run: cd native/rust-modules/opt && cargo ndk -t arm64-v8a build --release
+
+      - name: Upload artifact tinker-module-opt
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinker-module-opt
+          path: native/rust-modules/opt/target/aarch64-linux-android/release/libtinker_opt.so
+          if-no-files-found: error
+
+  build-inject:
+    name: build-inject
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Ensure Android SDK platform
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -d "$ANDROID_HOME/platforms/${ANDROID_PLATFORM}" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;${ANDROID_PLATFORM}" "build-tools;${ANDROID_BUILD_TOOLS}" >/dev/null
+          fi
+
+      - name: Build aset injeksi (LSPatch v0.6 + provider dex + TinkerHookModule)
+        run: ./tools/build-inject-assets.sh
+
+      - name: Verifikasi aset injeksi
+        run: |
+          for f in \
+            app/src/main/assets/lspatch/loader.dex \
+            app/src/main/assets/lspatch/metaloader.dex \
+            app/src/main/assets/lspatch/so/arm64-v8a/liblspatch.so \
+            app/src/main/assets/lspatch/so/armeabi-v7a/liblspatch.so \
+            app/src/main/assets/lspatch/so/x86/liblspatch.so \
+            app/src/main/assets/lspatch/so/x86_64/liblspatch.so \
+            app/src/main/assets/modbridge/inject/modbridge_provider.dex \
+            app/src/main/assets/modbridge/inject/tinker_hook_module.apk \
+            app/src/main/assets/modbridge/inject/tinker_hook_module.dex; do
+            test -s "$f" || { echo "HILANG: $f"; exit 1; }
+          done
+          ls -la app/src/main/assets/lspatch app/src/main/assets/modbridge/inject
+          # Rev G.2: dex provider wajib memuat helper Mode C TinkerHookRuntime.
+          grep -aq "Lcom/tinker/modbridge/inject/InjectedModbridgeProvider;" app/src/main/assets/modbridge/inject/modbridge_provider.dex
+          grep -aq "Lcom/tinker/modbridge/inject/TinkerHookRuntime;" app/src/main/assets/modbridge/inject/modbridge_provider.dex
+          echo "provider dex memuat InjectedModbridgeProvider + TinkerHookRuntime OK"
+
+      - name: Upload artifact aset injeksi
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinker-inject-assets
+          path: |
+            app/src/main/assets/lspatch/
+            app/src/main/assets/modbridge/inject/
+          if-no-files-found: error
+
   build-apk:
     name: build-apk
     runs-on: ubuntu-latest
-    needs: [unit-test, build-native]
+    needs: [unit-test, build-native, build-module-opt, build-inject]
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -133,14 +247,245 @@ jobs:
           cp target/aarch64-linux-android/release/libtinker_native.so ../../app/src/main/jniLibs/arm64-v8a/
           file ../../app/src/main/jniLibs/arm64-v8a/libtinker_native.so
 
+      - name: Download artifact modul opt (tinker-module-opt)
+        uses: actions/download-artifact@v4
+        with:
+          name: tinker-module-opt
+          path: module-artifact
+
+      - name: Letakkan modul opt di assets + tulis module.json (size/sha256 nyata)
+        run: |
+          mkdir -p app/src/main/assets/modules/arm64-v8a
+          cp module-artifact/libtinker_opt.so app/src/main/assets/modules/arm64-v8a/libtinker_opt.so
+          ./tools/build-modules.sh --meta
+          cat app/src/main/assets/modules/opt/module.json
+
+      - name: Download artifact aset injeksi (tinker-inject-assets)
+        uses: actions/download-artifact@v4
+        with:
+          name: tinker-inject-assets
+          path: inject-artifact
+
+      - name: Pasang aset injeksi di assets (lspatch + modbridge/inject)
+        run: |
+          mkdir -p app/src/main/assets/lspatch app/src/main/assets/modbridge/inject
+          cp -r inject-artifact/lspatch/. app/src/main/assets/lspatch/
+          cp -r inject-artifact/modbridge/inject/. app/src/main/assets/modbridge/inject/
+          test -s app/src/main/assets/modbridge/inject/modbridge_provider.dex
+          test -s app/src/main/assets/modbridge/inject/tinker_hook_module.dex
+          test -s app/src/main/assets/lspatch/loader.dex
+          ls -la app/src/main/assets/lspatch app/src/main/assets/modbridge/inject
+
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Assemble debug APK
         run: ./gradlew --no-daemon assembleDebug
 
+      - name: Verifikasi asset modul terkemas di APK
+        run: |
+          APK="$(ls app/build/outputs/apk/debug/*.apk | head -1)"
+          echo "APK: $APK"
+          LISTING="$(unzip -l "$APK")"
+          for entry in \
+            assets/modules/arm64-v8a/libtinker_opt.so \
+            assets/modules/opt/module.json \
+            assets/modbridge/templates.json \
+            assets/modbridge/sdk/README.md \
+            assets/modbridge/sdk/TinkerModBridge.kt \
+            assets/modbridge/inject/modbridge_provider.dex \
+            assets/modbridge/inject/tinker_hook_module.apk \
+            assets/lspatch/loader.dex \
+            assets/lspatch/metaloader.dex \
+            assets/lspatch/so/arm64-v8a/liblspatch.so; do
+            echo "$LISTING" | grep -q " $entry\$" || { echo "HILANG: $entry"; exit 1; }
+          done
+          echo "$LISTING" | grep -E "assets/modules/"
+
+      - name: Validasi end-to-end injector Suntik SDK (Mode A + Mode B + re-sign apksigner)
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}"
+          ANDROID_JAR="$ANDROID_HOME/platforms/${ANDROID_PLATFORM}/android.jar"
+          WORK="$(mktemp -d)"
+          echo "WORK=$WORK"
+
+          # 1) inject_cli (host) — binary yang sama dengan JNI di APK.
+          cargo build --release --example inject_cli --manifest-path native/rust/Cargo.toml
+          CLI="native/rust/target/release/examples/inject_cli"
+          test -x "$CLI"
+
+          DEX="app/src/main/assets/modbridge/inject/modbridge_provider.dex"
+          MODULE="app/src/main/assets/modbridge/inject/tinker_hook_module.apk"
+          LSPDIR="app/src/main/assets/lspatch"
+          KS="app/src/main/assets/signing/tinker-module-signer.p12"
+
+          # 2) Target dummy (aapt2 link) — app tanpa Modbridge SDK.
+          cat > "$WORK/AndroidManifest.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.citarget" android:versionCode="1" android:versionName="1.0">
+              <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+              <application android:label="CI Target" />
+          </manifest>
+          XML
+          "$BT/aapt2" link -o "$WORK/target.apk" --manifest "$WORK/AndroidManifest.xml" -I "$ANDROID_JAR" --min-sdk-version 26 --target-sdk-version 35
+
+          # 3) Mode A — Stub Provider.
+          "$CLI" stub "$WORK/target.apk" "CI Target" "$DEX" > "$WORK/stub.json"
+          UNSIGNED_A="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] and d["mode"]=="stub" and d["toggles"]==1 and d["dex_entry"]=="classes.dex", d; print(d["unsigned_path"])' "$WORK/stub.json")"
+          unzip -l "$UNSIGNED_A" | grep -q " classes.dex$"
+          "$BT/aapt2" dump xmltree "$UNSIGNED_A" --file AndroidManifest.xml > "$WORK/stub-manifest.txt"
+          grep -q "com.tinker.modbridge.inject.InjectedModbridgeProvider" "$WORK/stub-manifest.txt"
+          grep -q "com.example.citarget.tinker.modbridge" "$WORK/stub-manifest.txt"
+          grep -q "com.tinker.modbridge.schema" "$WORK/stub-manifest.txt"
+          echo "Mode A OK: $UNSIGNED_A"
+
+          # 4) Mode B — LSPatch Hook (rules.json embedded).
+          cat > "$WORK/rules.json" <<'JSON'
+          {"v":1,"module":"TinkerHookModule","rules":[{"id":"rule_1","kind":"method_return","class":"com.example.citarget.Main","member":"answer","value_type":"int","value":16,"label":"answer → 16"}],"schema":{"v":1,"name":"CI Target (LSPatch)","injected":true,"stubs":false,"hooks_active":1,"toggles":[{"id":"rule_1","type":"int","label":"answer → 16","default":16,"min":0,"max":32}]}}
+          JSON
+          "$CLI" lspatch "$WORK/target.apk" "$MODULE" "$WORK/rules.json" "$LSPDIR" "$DEX" > "$WORK/lsp.json"
+          UNSIGNED_B="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] and d["mode"]=="lspatch" and d["module"]=="TinkerHookModule" and d["rules_applied"]==1 and d["hooks_active"]==1 and d["provider_real"] is True and d["android_min"]==28, d; print(d["unsigned_path"])' "$WORK/lsp.json")"
+          LISTING_B="$(unzip -l "$UNSIGNED_B")"
+          # Catatan: metaloader LSPatch menjadi classes.dex root (bukan assets/lspatch/metaloader.dex).
+          for entry in classes.dex assets/lspatch/loader.dex assets/lspatch/config.json assets/lspatch/modules/com.tinker.modbridge.hook.apk assets/lspatch/origin.apk assets/lspatch/so/arm64-v8a/liblspatch.so assets/tinker_modbridge/rules.json; do
+            echo "$LISTING_B" | grep -q " $entry$" || { echo "HILANG (Mode B): $entry"; exit 1; }
+          done
+          unzip -p "$UNSIGNED_B" classes.dex | grep -aq "LSPAppComponentFactoryStub" || { echo "classes.dex bukan metaloader LSPatch"; exit 1; }
+          "$BT/aapt2" dump xmltree "$UNSIGNED_B" --file AndroidManifest.xml > "$WORK/lsp-manifest.txt"
+          grep -q "org.lsposed.lspatch.metaloader.LSPAppComponentFactoryStub" "$WORK/lsp-manifest.txt"
+          grep -q "com.tinker.modbridge.inject.InjectedModbridgeProvider" "$WORK/lsp-manifest.txt"
+          grep -q "minSdkVersion(0x0101020c)=28" "$WORK/lsp-manifest.txt"
+          unzip -p "$UNSIGNED_B" assets/lspatch/origin.apk > "$WORK/origin.apk"
+          unzip -l "$WORK/origin.apk" | grep -q " assets/tinker_modbridge/rules.json$"
+          echo "Mode B OK: $UNSIGNED_B"
+
+          # 5) Re-sign p12 Tinker (apksigner) + verifikasi — jalur yang sama dengan ModuleSigner.
+          "$BT/apksigner" sign --ks "$KS" --ks-pass pass:tinker-module-debug --ks-key-alias tinker-module --key-pass pass:tinker-module-debug --out "$WORK/lsp-signed.apk" "$UNSIGNED_B"
+          "$BT/apksigner" verify --verbose "$WORK/lsp-signed.apk" | head -8
+          "$BT/zipalign" -c -P 16 -v 4 "$WORK/lsp-signed.apk" > /dev/null && echo "zipalign 16 KB OK"
+          unzip -t "$WORK/lsp-signed.apk" > /dev/null && echo "ZIP hasil bisa dibuka ulang OK"
+
+          # 6) APK nyata (Tinker) sudah punya authority Modbridge → wajib authority_conflict.
+          APK_REAL="$(ls app/build/outputs/apk/debug/*.apk | head -1)"
+          set +e
+          "$CLI" stub "$APK_REAL" "Tinker" "$DEX" > "$WORK/conflict.json"
+          RC=$?
+          set -e
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is False and d["code"]=="authority_conflict", d; print("authority_conflict OK")' "$WORK/conflict.json"
+          test "$RC" -ne 0
+
+          # 7) Self-demo: Mode B pada APK Tinker asli (target terintegrasi) →
+          #    provider Modbridge asli diganti di tempat (tidak dobel) + schema rules.
+          cat > "$WORK/selfrules.json" <<'JSON'
+          {"v":1,"module":"TinkerHookModule","rules":[{"id":"rule_1","kind":"method_return","class":"com.tinker.app.modbridge.ModbridgeSelf","member":"resolveFastLogMonoDp","value_type":"int","value":16,"label":"Mono dp → 16"},{"id":"rule_2","kind":"field_set","class":"com.tinker.app.core.log.TinkerLog","member":"verboseEnabled","value_type":"bool","value":true,"label":"Verbose → true"}],"schema":{"v":1,"name":"Tinker (LSPatch)","injected":true,"stubs":false,"hooks_active":2,"toggles":[{"id":"rule_1","type":"int","label":"Mono dp → 16","default":16,"min":0,"max":32},{"id":"rule_2","type":"bool","label":"Verbose → true","default":true}]}}
+          JSON
+          "$CLI" lspatch "$APK_REAL" "$MODULE" "$WORK/selfrules.json" "$LSPDIR" "$DEX" > "$WORK/self.json"
+          UNSIGNED_S="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] and d["mode"]=="lspatch" and d["package"]=="com.tinker.app" and d["rules_applied"]==2 and d["hooks_active"]==2 and d["provider_real"] is True and any("provider diganti" in w for w in d["warnings"]), d; print(d["unsigned_path"])' "$WORK/self.json")"
+          "$BT/aapt2" dump xmltree "$UNSIGNED_S" --file AndroidManifest.xml > "$WORK/self-manifest.txt"
+          "$BT/aapt2" dump xmltree "$APK_REAL" --file AndroidManifest.xml > "$WORK/orig-manifest.txt"
+          test "$(grep -c 'E: provider' "$WORK/self-manifest.txt")" = "$(grep -c 'E: provider' "$WORK/orig-manifest.txt")" || { echo "jumlah provider berubah (harus sama: provider diganti di tempat)"; exit 1; }
+          test "$(grep -c 'InjectedModbridgeProvider' "$WORK/self-manifest.txt")" -ge 1 || { echo "provider suntikan tidak ada"; exit 1; }
+          test "$(grep -c 'modbridge.ModbridgeProvider' "$WORK/self-manifest.txt")" = "0" || { echo "provider asli masih terpasang"; exit 1; }
+          grep -q "hooks_active" "$WORK/self-manifest.txt" || { echo "schema rules tidak ada di meta-data"; exit 1; }
+          "$BT/apksigner" sign --ks "$KS" --ks-pass pass:tinker-module-debug --ks-key-alias tinker-module --key-pass pass:tinker-module-debug --out "$WORK/self-signed.apk" "$UNSIGNED_S"
+          "$BT/apksigner" verify "$WORK/self-signed.apk"
+          "$BT/zipalign" -c -P 16 -v 4 "$WORK/self-signed.apk" > /dev/null
+          unzip -t "$WORK/self-signed.apk" > /dev/null
+          echo "Self-demo Mode B (Tinker asli) OK: $UNSIGNED_S"
+          rm -f "$UNSIGNED_S"   # artifact hanya berisi app-debug.apk (signed)
+
+      - name: Validasi Mode C — Dex Patch end-to-end (self-demo Tinker asli, API 26–27)
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}"
+          WORK="$(mktemp -d)"
+          CLI="native/rust/target/release/examples/inject_cli"
+          if [ ! -x "$CLI" ]; then
+            cargo build --release --example inject_cli --manifest-path native/rust/Cargo.toml
+          fi
+          test -x "$CLI"
+          DEX="app/src/main/assets/modbridge/inject/modbridge_provider.dex"
+          KS="app/src/main/assets/signing/tinker-module-signer.p12"
+          APK_REAL="$(ls app/build/outputs/apk/debug/*.apk | head -1)"
+          grep -aq "Lcom/tinker/modbridge/inject/TinkerHookRuntime;" "$DEX"
+
+          # Self-demo Tinker: rule_1 method_return (ModbridgeSelf.resolveFastLogMonoDp → 16) dipatch,
+          # rule_2 field_set (TinkerLog.verboseEnabled) di-skip + warning di API 26–27.
+          cat > "$WORK/selfrules-c.json" <<'JSON'
+          {"v":1,"module":"TinkerHookModule","rules":[{"id":"rule_1","kind":"method_return","class":"com.tinker.app.modbridge.ModbridgeSelf","member":"resolveFastLogMonoDp","value_type":"int","value":16,"label":"FastLog mono → 16dp"},{"id":"rule_2","kind":"field_set","class":"com.tinker.app.core.log.TinkerLog","member":"verboseEnabled","value_type":"bool","value":true,"label":"TinkerLog verbose → true"}]}
+          JSON
+          if ! "$CLI" dexpatch "$APK_REAL" "Tinker" "$WORK/selfrules-c.json" "$DEX" > "$WORK/selfc.json"; then
+            echo "inject_cli dexpatch gagal (rc=$?):"
+            cat "$WORK/selfc.json" || true
+            exit 1
+          fi
+          cat "$WORK/selfc.json"
+          # Layout multi-dex APK nyata bisa berbeda antar build (app classes bukan selalu classes.dex,
+          # helper dex bukan selalu classes2.dex) → nama dex dibaca dari output JSON, bukan hardcode.
+          mapfile -t MODE_C_OUT < <(python3 - "$WORK/selfc.json" <<'PY'
+          import json, re, sys
+          d = json.load(open(sys.argv[1]))
+          assert d["ok"] is True, d
+          assert d["mode"] == "dex_patch", d
+          assert d["package"] == "com.tinker.app", d
+          assert d["rules_total"] == 2 and d["rules_patched"] == 1 and d["rules_skipped"] == 1, d
+          assert d["skipped_reasons"] == ["rule_2: field_set_unsupported"], d
+          assert d["patched_methods"] == 1, d
+          patched = d["dex_patched"]
+          assert isinstance(patched, list) and len(patched) >= 1, d
+          assert all(re.fullmatch(r"classes\d*\.dex", x) for x in patched), d
+          assert re.fullmatch(r"classes\d*\.dex", d["dex_entry"]), d
+          assert d["dex_entry"] not in patched, d
+          assert d["toggles"] == 2, d
+          assert any("1 field_set rule tidak didukung di Mode C" in w for w in d["warnings"]), d["warnings"]
+          assert any("provider diganti" in w for w in d["warnings"]), d["warnings"]
+          compact = d["schema_json"].replace(" ", "")
+          assert '"mode":"dex_patch"' in compact and '"hooks_active":1' in compact, compact
+          assert '"stub":true' in compact and '"skip_reason":"field_set_unsupported"' in compact, compact
+          print(d["unsigned_path"])
+          print(",".join(patched))
+          print(d["dex_entry"])
+          PY
+          )
+          UNSIGNED_C="${MODE_C_OUT[0]}"
+          PATCHED_DEX="${MODE_C_OUT[1]}"
+          HELPER_DEX="${MODE_C_OUT[2]}"
+          echo "Mode C: patched=$PATCHED_DEX helper=$HELPER_DEX"
+          LISTING_C="$(unzip -l "$UNSIGNED_C")"
+          echo "$LISTING_C" | grep -q " $HELPER_DEX$" || { echo "$HELPER_DEX (provider+helper) tidak ada"; exit 1; }
+          echo "$LISTING_C" | grep -q " $PATCHED_DEX$" || { echo "$PATCHED_DEX (hasil patch) tidak ada"; exit 1; }
+          echo "$LISTING_C" | grep -q " lib/arm64-v8a/libtinker_native.so$" || { echo "libtinker_native.so hilang"; exit 1; }
+
+          # dex hasil patch: checksum Adler32+SHA-1 valid (dexdump -c) + bytecode memanggil helper.
+          unzip -p "$UNSIGNED_C" "$PATCHED_DEX" > "$WORK/patched-classes.dex"
+          "$BT/dexdump" -c "$WORK/patched-classes.dex" 2>&1 | grep -q "Checksum verified" || { echo "checksum DEX hasil patch tidak valid"; exit 1; }
+          "$BT/dexdump" -d "$WORK/patched-classes.dex" 2>/dev/null | grep -A20 "name          : 'resolveFastLogMonoDp'" | grep -q "TinkerHookRuntime;.getInt" || { echo "bytecode resolveFastLogMonoDp tidak memanggil TinkerHookRuntime.getInt"; exit 1; }
+          unzip -p "$UNSIGNED_C" "$HELPER_DEX" > "$WORK/provider-helper.dex"
+          "$BT/dexdump" -c "$WORK/provider-helper.dex" 2>&1 | grep -q "Checksum verified"
+          "$BT/dexdump" "$WORK/provider-helper.dex" 2>/dev/null | grep -q "Class descriptor  : 'Lcom/tinker/modbridge/inject/TinkerHookRuntime;'" || { echo "helper TinkerHookRuntime tidak ada di $HELPER_DEX"; exit 1; }
+
+          # Manifest: provider Modbridge asli diganti di tempat, schema mode dex_patch, minSdk tetap 26.
+          "$BT/aapt2" dump xmltree "$UNSIGNED_C" --file AndroidManifest.xml > "$WORK/selfc-manifest.txt"
+          "$BT/aapt2" dump xmltree "$APK_REAL" --file AndroidManifest.xml > "$WORK/orig-manifest.txt"
+          test "$(grep -c 'E: provider' "$WORK/selfc-manifest.txt")" = "$(grep -c 'E: provider' "$WORK/orig-manifest.txt")" || { echo "jumlah provider berubah (harus provider diganti di tempat)"; exit 1; }
+          grep -q "InjectedModbridgeProvider" "$WORK/selfc-manifest.txt"
+          test "$(grep -c 'modbridge.ModbridgeProvider' "$WORK/selfc-manifest.txt")" = "0" || { echo "provider asli masih terpasang"; exit 1; }
+          grep -q "dex_patch" "$WORK/selfc-manifest.txt"
+          grep -q "minSdkVersion(0x0101020c)=26" "$WORK/selfc-manifest.txt"
+
+          # Re-sign p12 Tinker (apksigner) + verifikasi penuh — jalur yang sama dengan ModuleSigner.
+          "$BT/apksigner" sign --ks "$KS" --ks-pass pass:tinker-module-debug --ks-key-alias tinker-module --key-pass pass:tinker-module-debug --out "$WORK/selfc-signed.apk" "$UNSIGNED_C"
+          "$BT/apksigner" verify --verbose "$WORK/selfc-signed.apk" | head -8
+          "$BT/zipalign" -c -P 16 -v 4 "$WORK/selfc-signed.apk" > /dev/null && echo "zipalign 16 KB OK"
+          unzip -t "$WORK/selfc-signed.apk" > /dev/null && echo "ZIP hasil bisa dibuka ulang OK"
+          echo "Self-demo Mode C (Tinker asli) OK: $UNSIGNED_C"
+          # Buang APK unsigned hasil validasi dari folder artifact (artifact = app-debug.apk signed saja).
+          rm -f "$UNSIGNED_C" app/build/outputs/apk/debug/unsigned-*.apk
+          ls -l app/build/outputs/apk/debug/
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tinker-revE1-debug-apk
+          name: tinker-revG2_1-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

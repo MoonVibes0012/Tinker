@@ -12,6 +12,32 @@
         android:name="android.permission.READ_LOGS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- Rev G Mod Menu: overlay debug untuk app milik sendiri. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!--
+      Rev G Modbridge: permission signature Tinker. Hanya app yang ditandatangani
+      dengan kunci yang sama yang boleh membaca/menulis toggle (channel jujur,
+      bukan memory access/hooking).
+    -->
+    <permission
+        android:name="com.tinker.permission.MODBRIDGE"
+        android:protectionLevel="signature" />
+
+    <!--
+      Rev G: daftar target "Terpasang" hanya via launcher intent (PackageManager
+      queryIntentActivities). SENGAJA tanpa QUERY_ALL_PACKAGES.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name=".TinkerApp"
         android:allowBackup="true"
@@ -30,6 +56,38 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Rev G self-demo: provider Modbridge Tinker (verbose_log + fastlog_mono_dp). -->
+        <provider
+            android:name=".modbridge.ModbridgeProvider"
+            android:authorities="${applicationId}.tinker.modbridge"
+            android:exported="true"
+            android:permission="com.tinker.permission.MODBRIDGE" />
+
+        <!-- Rev G: overlay service (FAB + panel) — foreground specialUse. -->
+        <service
+            android:name=".feature.modmenu.ModOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="overlay debug tool" />
+        </service>
+
+        <!-- Rev G: FileProvider khusus APK target Mod Menu (cacheDir/modmenu) → system installer. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.modmenu.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/modmenu_file_paths" />
+        </provider>
+
+        <meta-data
+            android:name="com.tinker.modbridge.schema"
+            android:value='{"v":1,"name":"Tinker","toggles":[{"id":"verbose_log","type":"bool","label":"Verbose log","default":false},{"id":"fastlog_mono_dp","type":"int","label":"FastLog mono font (dp)","default":13,"min":10,"max":18}]}' />
     </application>
 
 </manifest>

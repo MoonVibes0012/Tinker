@@ -1,0 +1,5 @@
+{"templates":[
+  {"name":"Verbose","map":{"debug_log":true,"mode":"debug"}},
+  {"name":"Performance","map":{"fps_cap":120,"speed":2.0,"debug_log":false}},
+  {"name":"Minimal","map":{"debug_log":false,"mode":"normal","speed":1.0}}
+]}

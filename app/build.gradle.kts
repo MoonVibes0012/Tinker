@@ -68,6 +68,8 @@ dependencies {
     // Parser JSON laporan native. Versi standalone supaya tes JVM (testDebugUnitTest)
     // tidak bergantung pada stub org.json di android.jar.
     implementation("org.json:json:20240303")
+    // Rev F: re-sign APK di perangkat (apksig — pure Java, jalan di Android & JVM test).
+    implementation("com.android.tools.build:apksig:8.5.2")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
