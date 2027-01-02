@@ -44,6 +44,32 @@ object TinkerNative {
         moduleJsonPath: String,
     ): String
 
+    // ── Rev G.1 — Suntik SDK (paksa): Modbridge injector ────────────────────
+
+    /**
+     * Mode A — Stub Provider. Sisipkan `<provider>` + `<meta-data>` schema
+     * stub + `classes(N+1).dex` (provider dex) ke APK; signature lama
+     * dibuang; APK unsigned ditulis di folder yang sama dengan [apkPath].
+     * Return JSON: sukses {"ok":true,"mode":"stub","unsigned_path",...};
+     * gagal {"ok":false,"code","message","detail"?}.
+     */
+    external fun injectStubProvider(apkPath: String, label: String, providerDexPath: String): String
+
+    /**
+     * Mode B — LSPatch Hook. Bungkus APK dengan loader LSPatch v0.6 +
+     * modul TinkerHookModule + rules.json (origin.apk nested + provider dex).
+     * Return JSON: sukses {"ok":true,"mode":"lspatch","unsigned_path",
+     * "module":"TinkerHookModule","rules_applied":N,"hooks_active":M,...};
+     * gagal {"ok":false,"code","message","detail"?}.
+     */
+    external fun injectLspatch(
+        apkPath: String,
+        moduleApkPath: String,
+        rulesJsonPath: String,
+        lspatchDir: String,
+        providerDexPath: String,
+    ): String
+
     // ── FastLog (rev C) — semua return String JSON ─────────────────────────
 
     /** Mulai sesi live proses sendiri (reset buffer, source=own). */

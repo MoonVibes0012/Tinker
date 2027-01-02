@@ -75,7 +75,21 @@ data class ModbridgeSchema(
     val version: Int = VERSION,
     val name: String,
     val toggles: List<ModToggle>,
+    /** Rev G.1: schema ditanam injector Tinker ("Suntik SDK paksa"), bukan SDK source. */
+    val injected: Boolean = false,
+    /** Rev G.1: semua toggle hanya stub — nilai tersimpan tapi tidak mengubah perilaku app. */
+    val stubs: Boolean = false,
+    /** Rev G.1: jumlah hook aktif (Mode B LSPatch); null untuk schema SDK biasa. */
+    val hooksActive: Int? = null,
 ) {
+    /** Chip status yang jujur untuk schema hasil suntikan (null = schema SDK biasa). */
+    fun injectedStatusLabel(): String? = when {
+        !injected -> null
+        stubs -> "Injected stub — ${toggles.size} toggle (stub)"
+        hooksActive != null -> "LSPatch hook — $hooksActive hook aktif"
+        else -> "Injected — ${toggles.size} toggle"
+    }
+
     fun toggle(id: String): ModToggle? = toggles.firstOrNull { it.id == id }
 
     fun ids(): List<String> = toggles.map { it.id }
@@ -195,7 +209,19 @@ object ModbridgeJson {
             if (!seen.add(toggle.id)) return Result.Error("id toggle duplikat: ${toggle.id}")
             toggles.add(toggle)
         }
-        return Result.Success(ModbridgeSchema(version = ModbridgeSchema.VERSION, name = name, toggles = toggles))
+        val injected = root.optBoolean("injected", false)
+        val stubs = root.optBoolean("stubs", false)
+        val hooksActive = (root.opt("hooks_active") as? Number)?.toInt()?.takeIf { it >= 0 }
+        return Result.Success(
+            ModbridgeSchema(
+                version = ModbridgeSchema.VERSION,
+                name = name,
+                toggles = toggles,
+                injected = injected,
+                stubs = stubs,
+                hooksActive = hooksActive,
+            ),
+        )
     }
 
     private fun parseToggle(obj: org.json.JSONObject, index: Int): Result<ModToggle> {
@@ -264,6 +290,9 @@ object ModbridgeJson {
         val root = org.json.JSONObject()
         root.put("v", schema.version)
         root.put("name", schema.name)
+        if (schema.injected) root.put("injected", true)
+        if (schema.stubs) root.put("stubs", true)
+        schema.hooksActive?.let { root.put("hooks_active", it) }
         val arr = org.json.JSONArray()
         for (t in schema.toggles) {
             val o = org.json.JSONObject()
