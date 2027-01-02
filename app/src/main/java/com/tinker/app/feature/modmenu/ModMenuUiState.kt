@@ -69,6 +69,10 @@ data class ModMenuUiState(
     val starting: Boolean = false,
     /** API level perangkat (diinjeksi; gate LSPatch butuh 28+). */
     val sdkInt: Int = 0,
+    /** Package Tinker sendiri — target self-demo LSPatch (Rev G.1). */
+    val selfPackage: String = "",
+    /** Pesan di dialog pilih mode (mis. Mode A ditolak untuk Tinker sendiri). */
+    val modeNotice: String? = null,
     /** Rules hook Mode B untuk target terpilih (dimuat dari `modmenu_hookrules_<pkg>.json`). */
     val hookRules: List<HookRule> = emptyList(),
     /** Pesan validasi / info editor rules. */
@@ -118,9 +122,23 @@ data class ModMenuUiState(
     val lspatchSupported: Boolean
         get() = sdkInt >= LSPATCH_MIN_SDK
 
-    /** Target terpilih belum punya Modbridge SDK → tombol "Suntik SDK (paksa)" relevan. */
+    /** Target terpilih adalah Tinker sendiri (self-demo: Mode B mengganti provider + schema). */
+    val isSelfTarget: Boolean
+        get() = phase is ModMenuPhase.Picked && selfPackage.isNotEmpty() && target?.packageName == selfPackage
+
+    /**
+     * "Suntik SDK (paksa)" relevan bila target belum punya Modbridge SDK, ATAU
+     * target adalah Tinker sendiri (self-demo LSPatch — Tinker sudah punya SDK asli).
+     */
     val showsInjectAction: Boolean
-        get() = phase is ModMenuPhase.Picked && target?.schema == null
+        get() = phase is ModMenuPhase.Picked && (target?.schema == null || isSelfTarget)
+
+    /** Mode A (stub) hanya untuk app tanpa SDK — tidak berlaku untuk Tinker sendiri. */
+    val stubModeAvailable: Boolean
+        get() = !isSelfTarget
+
+    val stubModeGateText: String
+        get() = STUB_SELF_GATE_TEXT
 
     /** Tombol utama "Suntik SDK (paksa)" bisa ditekan (dialog belum terbuka / percobaan gagal). */
     val canOpenInjectDialog: Boolean
@@ -143,6 +161,8 @@ data class ModMenuUiState(
 
     companion object {
         const val LSPATCH_MIN_SDK = 28
+        const val STUB_SELF_GATE_TEXT =
+            "Tidak tersedia untuk Tinker sendiri — provider Modbridge asli sudah ada; pakai Mode B (LSPatch)."
         const val NOTIF_DENIED_NOTICE = "Notifikasi ditolak — gunakan edge handle untuk restore setelah Hide"
 
         fun lspatchGateText(sdkInt: Int): String = "LSPatch butuh Android 9+ (API 28) — perangkat ini API $sdkInt"

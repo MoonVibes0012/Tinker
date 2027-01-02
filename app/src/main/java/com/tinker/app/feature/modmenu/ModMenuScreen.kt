@@ -301,6 +301,9 @@ fun ModMenuScreen(
                             gateText = state.lspatchGateText,
                             onChoose = viewModel::chooseInjectMode,
                             onDismiss = viewModel::closeInject,
+                            stubAvailable = state.stubModeAvailable,
+                            stubGateText = state.stubModeGateText,
+                            modeNotice = state.modeNotice,
                         )
                     }
 
@@ -549,6 +552,26 @@ private fun TargetCard(
                                 text = "Salin SDK (manual)",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (!noSdk && state.isSelfTarget) {
+                        // Rev G.1 self-demo: Tinker sendiri sudah punya Modbridge SDK asli →
+                        // Mode B (LSPatch) mengganti provider + schema dengan versi suntikan.
+                        Spacer(Modifier.height(Spacing.xs))
+                        Text(
+                            text = "Self-demo LSPatch: suntik ulang Tinker ini dengan TinkerHookModule. Provider Modbridge asli diganti provider suntikan; toggle rule berefek nyata setelah install ulang.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val selfRunning = state.inject is InjectUiState.Running
+                        if (state.canOpenInjectDialog || selfRunning) {
+                            Spacer(Modifier.height(Spacing.sm))
+                            TButton(
+                                text = if (selfRunning) "Menyuntik SDK…" else "Suntik SDK (paksa)",
+                                onClick = onOpenInject,
+                                enabled = !selfRunning && state.canOpenInjectDialog,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }

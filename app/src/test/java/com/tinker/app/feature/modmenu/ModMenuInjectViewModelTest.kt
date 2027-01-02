@@ -157,6 +157,7 @@ class ModMenuInjectViewModelTest {
         storeDir: File = File(tmp.root, "rules-${System.nanoTime()}"),
         withInjector: Boolean = true,
         withStore: Boolean = true,
+        selfPackage: String = "",
     ): Harness {
         val workDir = File(tmp.root, "work-${System.nanoTime()}")
         val sourceApk = File(tmp.root, "base-${System.nanoTime()}.apk").apply { writeBytes("APK-SUMBER".toByteArray()) }
@@ -183,6 +184,7 @@ class ModMenuInjectViewModelTest {
             hookRuleStore = if (withStore) store else null,
             injector = if (withInjector) buildInjector(workDir, backend) else null,
             sdkInt = sdkInt,
+            selfPackage = selfPackage,
         )
         return Harness(vm, backend, store, workDir, sourceApk)
     }
@@ -600,5 +602,82 @@ class ModMenuInjectViewModelTest {
         assertNull(h.vm.uiState.value.ruleNotice)
         // Rules tetap tersimpan di state saat kembali ke dialog.
         assertEquals(2, h.vm.uiState.value.hookRules.size)
+    }
+
+    // ── Self-demo: Tinker sendiri sebagai target Mode B ─────────────────────
+
+    @Test fun self_target_with_sdk_shows_inject_action_for_self_demo() = runTest(dispatcher) {
+        val h = newHarness(selfPackage = "com.tinker.app")
+        h.vm.onInstalledSelected("com.tinker.app")
+        val s = h.vm.uiState.value
+        assertEquals(ModBridgeStatus.DETECTED, s.target?.bridgeStatus)
+        assertTrue(s.isSelfTarget)
+        assertTrue("Tinker sendiri tetap menampilkan Suntik SDK (self-demo)", s.showsInjectAction)
+        assertTrue(s.canOpenInjectDialog)
+        assertFalse("Mode A tidak untuk Tinker sendiri", s.stubModeAvailable)
+        assertEquals(ModMenuUiState.STUB_SELF_GATE_TEXT, s.stubModeGateText)
+
+        // App lain tetap perilaku lama: tanpa SDK → aksi muncul; dengan SDK → tidak.
+        h.vm.onInstalledSelected("com.other.app")
+        assertFalse(h.vm.uiState.value.isSelfTarget)
+        assertTrue(h.vm.uiState.value.showsInjectAction)
+        assertTrue(h.vm.uiState.value.stubModeAvailable)
+    }
+
+    @Test fun self_target_mode_a_is_rejected_with_gate_notice() = runTest(dispatcher) {
+        val h = newHarness(selfPackage = "com.tinker.app")
+        h.vm.onInstalledSelected("com.tinker.app")
+        h.vm.openInjectDialog()
+        assertEquals(InjectUiState.ChooseMode, h.vm.uiState.value.inject)
+        h.vm.chooseInjectMode(InjectMode.STUB)
+        // Tetap di dialog, notice menjelaskan kenapa, tidak ada panggilan native.
+        assertEquals(InjectUiState.ChooseMode, h.vm.uiState.value.inject)
+        assertEquals(ModMenuUiState.STUB_SELF_GATE_TEXT, h.vm.uiState.value.modeNotice)
+        assertTrue(h.backend.stubCalls.isEmpty())
+        // Tutup dialog membersihkan notice.
+        h.vm.closeInject()
+        assertNull(h.vm.uiState.value.modeNotice)
+    }
+
+    @Test fun self_target_mode_b_with_preset_reaches_injected_ready() = runTest(dispatcher) {
+        val h = newHarness(selfPackage = "com.tinker.app")
+        h.vm.onInstalledSelected("com.tinker.app")
+        h.vm.openInjectDialog()
+        h.vm.chooseInjectMode(InjectMode.LSPATCH)
+        assertEquals(InjectUiState.EditRules, h.vm.uiState.value.inject)
+        h.vm.applySelfDemoPreset()
+        assertEquals(2, h.vm.uiState.value.hookRules.size)
+        assertEquals("2 rule didefinisikan → 2 toggle akan aktif di Modbridge provider hasil suntikan", h.vm.uiState.value.rulePreview)
+        h.vm.startLspatchInject()
+
+        val ready = h.vm.uiState.value.inject as InjectUiState.InjectedReady
+        assertEquals(InjectMode.LSPATCH, ready.mode)
+        assertEquals(2, ready.summary.rulesApplied)
+        assertEquals(2, ready.summary.hooksActive)
+        assertEquals(1, h.backend.lspatchCalls.size)
+        val sent = JSONObject(h.backend.lspatchCalls.single())
+        val ids = (0 until sent.getJSONArray("rules").length()).map { sent.getJSONArray("rules").getJSONObject(it).getString("id") }
+        assertEquals(listOf("rule_1", "rule_2"), ids)
+        assertEquals(2, sent.getJSONObject("schema").getInt("hooks_active"))
+        assertTrue(ready.summary.warnings.isNotEmpty())
+        // Self-demo tidak bisa kembali membuka dialog saat hasil sudah siap.
+        assertFalse(h.vm.uiState.value.canOpenInjectDialog)
+    }
+
+    @Test fun self_target_rules_persist_under_tinker_package_and_clear_on_close() = runTest(dispatcher) {
+        val storeDir = File(tmp.root, "rules-self-${System.nanoTime()}")
+        val h = newHarness(selfPackage = "com.tinker.app", storeDir = storeDir)
+        h.vm.onInstalledSelected("com.tinker.app")
+        h.vm.openInjectDialog()
+        h.vm.chooseInjectMode(InjectMode.LSPATCH)
+        h.vm.applySelfDemoPreset()
+        h.vm.removeHookRule("rule_2")
+        assertEquals(1, h.vm.uiState.value.hookRules.size)
+        assertTrue(File(storeDir, "modmenu_hookrules_com.tinker.app.json").isFile)
+
+        // Ganti target → state injeksi + rules Tinker direset dari memori.
+        h.vm.onInstalledSelected("com.other.app")
+        assertEquals(InjectUiState.Closed, h.vm.uiState.value.inject)
+        assertTrue(h.vm.uiState.value.hookRules.isEmpty())
     }
 }

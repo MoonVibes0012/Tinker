@@ -59,6 +59,8 @@ class ModMenuViewModel(
     private val injector: ModbridgeInjector? = null,
     /** Rev G.1: API level perangkat — gate Mode B LSPatch butuh 28+. */
     private val sdkInt: Int = Build.VERSION.SDK_INT,
+    /** Rev G.1: package Tinker sendiri — target self-demo LSPatch (Mode B). */
+    private val selfPackage: String = "",
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -68,6 +70,7 @@ class ModMenuViewModel(
             notificationsRequired = permissionGate.notificationsRequired(),
             notificationsGranted = permissionGate.notificationsGranted(),
             sdkInt = sdkInt,
+            selfPackage = selfPackage,
         ),
     )
     val uiState: StateFlow<ModMenuUiState> = _uiState.asStateFlow()
@@ -165,6 +168,7 @@ class ModMenuViewModel(
                             starting = false,
                             hookRules = emptyList(),
                             ruleNotice = null,
+                            modeNotice = null,
                             inject = InjectUiState.Closed,
                         )
                     }
@@ -192,6 +196,7 @@ class ModMenuViewModel(
                 starting = false,
                 hookRules = emptyList(),
                 ruleNotice = null,
+                modeNotice = null,
                 inject = InjectUiState.Closed,
             )
         }
@@ -483,6 +488,7 @@ class ModMenuViewModel(
                 notice = notice,
                 hookRules = emptyList(),
                 ruleNotice = null,
+                modeNotice = null,
                 inject = InjectUiState.Closed,
             )
         }
@@ -499,32 +505,46 @@ class ModMenuViewModel(
         if (!state.showsInjectAction) return
         if (state.inject is InjectUiState.Running) return
         if (state.inject is InjectUiState.ChooseMode || state.inject is InjectUiState.EditRules) return
-        _uiState.update { it.copy(inject = InjectUiState.ChooseMode, notice = null, ruleNotice = null) }
+        _uiState.update {
+            it.copy(inject = InjectUiState.ChooseMode, notice = null, ruleNotice = null, modeNotice = null)
+        }
     }
 
     /** Tutup dialog / editor / hasil injeksi (tidak berlaku saat Running). */
     fun closeInject() {
         if (_uiState.value.inject is InjectUiState.Running) return
-        _uiState.update { it.copy(inject = InjectUiState.Closed, ruleNotice = null) }
+        _uiState.update { it.copy(inject = InjectUiState.Closed, ruleNotice = null, modeNotice = null) }
     }
 
     /**
      * Pilih mode di dialog: STUB langsung jalan (Mode A); LSPATCH membuka
      * editor rules (Mode B) — ditolak bila API < 28.
+     *
+     * Mode A ditolak untuk Tinker sendiri (self-demo): Tinker sudah punya
+     * provider Modbridge asli — hanya Mode B yang bisa menggantinya.
      */
     fun chooseInjectMode(mode: InjectMode) {
         val state = _uiState.value
         if (state.inject !is InjectUiState.ChooseMode) return
         val target = state.target ?: return
         when (mode) {
-            InjectMode.STUB -> launchInject(InjectMode.STUB, target)
+            InjectMode.STUB -> {
+                if (!state.stubModeAvailable) {
+                    _uiState.update { it.copy(modeNotice = state.stubModeGateText) }
+                    TinkerLog.w("ModMenu", "Mode A ditolak: Tinker sendiri (self-demo pakai Mode B LSPatch)")
+                    return
+                }
+                launchInject(InjectMode.STUB, target)
+            }
             InjectMode.LSPATCH -> {
                 if (!state.lspatchSupported) {
-                    _uiState.update { it.copy(notice = state.lspatchGateText) }
+                    _uiState.update { it.copy(notice = state.lspatchGateText, modeNotice = state.lspatchGateText) }
                     TinkerLog.w("ModMenu", "LSPatch ditolak: API ${state.sdkInt} < 28")
                     return
                 }
-                _uiState.update { it.copy(inject = InjectUiState.EditRules, ruleNotice = null, notice = null) }
+                _uiState.update {
+                    it.copy(inject = InjectUiState.EditRules, ruleNotice = null, notice = null, modeNotice = null)
+                }
             }
         }
     }
@@ -532,7 +552,7 @@ class ModMenuViewModel(
     /** Editor rules: kembali ke dialog pilih mode. */
     fun backToModeChoice() {
         if (_uiState.value.inject !is InjectUiState.EditRules) return
-        _uiState.update { it.copy(inject = InjectUiState.ChooseMode, ruleNotice = null) }
+        _uiState.update { it.copy(inject = InjectUiState.ChooseMode, ruleNotice = null, modeNotice = null) }
     }
 
     /**

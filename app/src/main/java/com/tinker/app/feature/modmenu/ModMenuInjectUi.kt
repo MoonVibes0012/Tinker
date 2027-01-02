@@ -67,6 +67,9 @@ fun InjectModeDialog(
     gateText: String,
     onChoose: (InjectMode) -> Unit,
     onDismiss: () -> Unit,
+    stubAvailable: Boolean = true,
+    stubGateText: String = "",
+    modeNotice: String? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -81,9 +84,13 @@ fun InjectModeDialog(
                 Spacer(Modifier.height(Spacing.sm))
                 InjectModeOption(
                     title = "Stub Provider (cepat)",
-                    subtitle = "Provider Modbridge stub 1 toggle. Nilai toggle tersimpan, tapi tidak mengubah perilaku app (mode stub).",
+                    subtitle = if (stubAvailable) {
+                        "Provider Modbridge stub 1 toggle. Nilai toggle tersimpan, tapi tidak mengubah perilaku app (mode stub)."
+                    } else {
+                        stubGateText
+                    },
                     badge = "Mode A",
-                    enabled = true,
+                    enabled = stubAvailable,
                     onClick = { onChoose(InjectMode.STUB) },
                 )
                 Spacer(Modifier.height(Spacing.xs))
@@ -102,6 +109,14 @@ fun InjectModeDialog(
                     Spacer(Modifier.height(Spacing.xxs))
                     Text(
                         text = gateText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                modeNotice?.let { msg ->
+                    Spacer(Modifier.height(Spacing.xs))
+                    Text(
+                        text = msg,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )

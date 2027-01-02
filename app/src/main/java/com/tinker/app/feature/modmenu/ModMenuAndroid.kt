@@ -204,6 +204,7 @@ object ModMenuViewModelFactory {
                     hookRuleStore = hookRuleStore,
                     injector = injector,
                     sdkInt = Build.VERSION.SDK_INT,
+                    selfPackage = app.packageName,
                 )
             }
         }
