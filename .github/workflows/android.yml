@@ -240,6 +240,22 @@ jobs:
           ./tools/build-modules.sh --meta
           cat app/src/main/assets/modules/opt/module.json
 
+      - name: Download artifact aset injeksi (tinker-inject-assets)
+        uses: actions/download-artifact@v4
+        with:
+          name: tinker-inject-assets
+          path: inject-artifact
+
+      - name: Pasang aset injeksi di assets (lspatch + modbridge/inject)
+        run: |
+          mkdir -p app/src/main/assets/lspatch app/src/main/assets/modbridge/inject
+          cp -r inject-artifact/lspatch/. app/src/main/assets/lspatch/
+          cp -r inject-artifact/modbridge/inject/. app/src/main/assets/modbridge/inject/
+          test -s app/src/main/assets/modbridge/inject/modbridge_provider.dex
+          test -s app/src/main/assets/modbridge/inject/tinker_hook_module.dex
+          test -s app/src/main/assets/lspatch/loader.dex
+          ls -la app/src/main/assets/lspatch app/src/main/assets/modbridge/inject
+
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Assemble debug APK
